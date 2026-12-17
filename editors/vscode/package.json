@@ -1,0 +1,151 @@
+{
+  "name": "pseudocode-language-support",
+  "displayName": "Pseudocode Language, Compiler & Complexity Analyzer",
+  "description": "Syntax highlighting, LSP intelligence (completions, hover, go-to-definition, CodeLens), LLVM native runner, and hybrid symbolic + empirical complexity analysis for Pseudocode (.ps).",
+  "version": "0.2.0",
+  "publisher": "pseudocode-interpreter",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets"
+  ],
+  "activationEvents": [
+    "onLanguage:pseudocode"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "pseudocode",
+        "aliases": [
+          "Pseudocode",
+          "Pseudo",
+          "pseudocode"
+        ],
+        "extensions": [
+          ".ps"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "pseudocode",
+        "scopeName": "source.pseudocode",
+        "path": "./syntaxes/pseudocode.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "pseudocode",
+        "path": "./snippets/pseudocode.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "pseudocode.runFile",
+        "title": "Pseudocode: Run Current File",
+        "icon": "$(play)"
+      },
+      {
+        "command": "pseudocode.compileAndRun",
+        "title": "Pseudocode: Compile & Run Native Binary (pseudoc)",
+        "icon": "$(rocket)"
+      },
+      {
+        "command": "pseudocode.analyzeComplexity",
+        "title": "Pseudocode: Analyze Time & Space Complexity",
+        "icon": "$(graph-line)"
+      },
+      {
+        "command": "pseudocode.openRepl",
+        "title": "Pseudocode: Open Interactive REPL",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "pseudocode.restartLsp",
+        "title": "Pseudocode: Restart Language Server",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceLangId == pseudocode",
+          "command": "pseudocode.runFile",
+          "group": "navigation@1"
+        },
+        {
+          "when": "resourceLangId == pseudocode",
+          "command": "pseudocode.compileAndRun",
+          "group": "navigation@2"
+        },
+        {
+          "when": "resourceLangId == pseudocode",
+          "command": "pseudocode.analyzeComplexity",
+          "group": "navigation@3"
+        }
+      ],
+      "editor/context": [
+        {
+          "when": "editorLangId == pseudocode",
+          "command": "pseudocode.analyzeComplexity",
+          "group": "1_pseudocode@1"
+        },
+        {
+          "when": "editorLangId == pseudocode",
+          "command": "pseudocode.runFile",
+          "group": "1_pseudocode@2"
+        },
+        {
+          "when": "editorLangId == pseudocode",
+          "command": "pseudocode.compileAndRun",
+          "group": "1_pseudocode@3"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "pseudocode.runFile",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorTextFocus && editorLangId == pseudocode"
+      },
+      {
+        "command": "pseudocode.analyzeComplexity",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "editorTextFocus && editorLangId == pseudocode"
+      }
+    ],
+    "configuration": {
+      "title": "Pseudocode",
+      "properties": {
+        "pseudocode.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `pseudo` interpreter binary. Leave empty to auto-detect from workspace root or PATH."
+        },
+        "pseudocode.compilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `pseudoc` native LLVM compiler binary. Leave empty to auto-detect from workspace root or PATH."
+        },
+        "pseudocode.lspPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `pseudo-lsp` language server binary. Leave empty to auto-detect from workspace root or PATH."
+        },
+        "pseudocode.enableCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "Display inline Time & Space Complexity CodeLens annotations above Algorithm definitions."
+        }
+      }
+    }
+  }
+}

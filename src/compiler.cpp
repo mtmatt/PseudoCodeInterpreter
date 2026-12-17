@@ -2,13 +2,14 @@
 /// LLVM AOT compiler
 /// --------------------
 ///
-/// Lowers the AST to LLVM IR. Every language operation becomes a call into
-/// the runtime (src/runtime.h); control flow becomes real basic blocks. The
-/// emitted code mirrors Interpreter::visit_* semantics; see
-/// docs/superpowers/specs/2026-06-10-llvm-compiler-design.md.
+/// Lowers the AST to LLVM IR. Control flow becomes native LLVM basic blocks,
+/// integer loops/arrays/expressions lower to unboxed i64 operations, struct
+/// member accesses use per-site inline caches, and method calls dispatch
+/// directly without intermediate BoundMethodValue allocations.
 
 #include "compiler.h"
 
+#include <llvm/IR/Argument.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -26,9 +27,11 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "analysis.h"
@@ -71,8 +74,6 @@ class CodeGen {
         llvm::BasicBlock* latch;
         llvm::BasicBlock* exit;
         llvm::Value* iter_mark;
-        // `while` re-pushes its iteration frame in the header, so `continue`
-        // must release first; `for`/`repeat` latches release it themselves.
         bool release_on_continue;
     };
 
@@ -83,7 +84,12 @@ class CodeGen {
 
     struct NativeI64Algo {
         llvm::Function* fn;
-        size_t arity;
+        std::size_t arity;
+    };
+
+    struct MemberCacheGlobals {
+        llvm::GlobalVariable* struct_ptr;
+        llvm::GlobalVariable* slot_idx;
     };
 
     llvm::Module& module;
@@ -98,10 +104,12 @@ class CodeGen {
     std::vector<LoopContext> loops;
     std::unordered_map<std::string, NativeI64Var> native_i64_vars;
     std::unordered_map<std::string, NativeI64Algo> native_i64_algos;
+    std::unordered_map<std::string, llvm::Value*> hoisted_arrays;
     std::unordered_set<std::string> known_arrays;
     std::unordered_set<std::string> numeric_arrays;
     std::map<std::string, llvm::Value*> string_constants;
     int algo_counter{0};
+    int ic_counter{0};
     int native_i64_memo_counter{0};
     bool native_i64_enabled{true};
     std::optional<int64_t> active_i64_memo_id;
@@ -124,6 +132,17 @@ class CodeGen {
         llvm::Value* global = builder.CreateGlobalString(text, "str");
         string_constants[text] = global;
         return global;
+    }
+
+    MemberCacheGlobals create_member_ic() {
+        std::string id = std::to_string(ic_counter++);
+        auto* struct_gv =
+            new llvm::GlobalVariable(module, ptr_ty, false, llvm::GlobalValue::PrivateLinkage,
+                                     llvm::ConstantPointerNull::get(ptr_ty), "ic.struct." + id);
+        auto* slot_gv =
+            new llvm::GlobalVariable(module, i64_ty, false, llvm::GlobalValue::PrivateLinkage,
+                                     llvm::ConstantInt::getSigned(i64_ty, -1), "ic.slot." + id);
+        return {struct_gv, slot_gv};
     }
 
     llvm::AllocaInst* entry_alloca(llvm::Type* type) {
@@ -156,7 +175,7 @@ class CodeGen {
 
         llvm::ArrayType* values_ty = llvm::ArrayType::get(ptr_ty, values.size());
         llvm::AllocaInst* slots = entry_alloca(values_ty);
-        for (size_t i = 0; i < values.size(); ++i) {
+        for (std::size_t i = 0; i < values.size(); ++i) {
             builder.CreateStore(values[i],
                                 builder.CreateConstInBoundsGEP2_64(values_ty, slots, 0, i));
         }
@@ -218,13 +237,12 @@ class CodeGen {
 
     void clear_native_locals() {
         native_i64_vars.clear();
+        hoisted_arrays.clear();
         known_arrays.clear();
         numeric_arrays.clear();
     }
 
     llvm::Value* frame_mark() { return builder.CreateCall(get_rt("rt_frame_mark", i64_ty, {})); }
-
-    void frame_push() { builder.CreateCall(get_rt("rt_frame_push", builder.getVoidTy(), {})); }
 
     void frame_release(llvm::Value* mark) {
         builder.CreateCall(get_rt("rt_frame_release", builder.getVoidTy(), {i64_ty}), {mark});
@@ -232,9 +250,6 @@ class CodeGen {
 
     /// ---- dispatch ----
 
-    // Emits code for one node. Returns the node's value (an LLVM `ptr` to a
-    // runtime Value) or nullptr when the node terminated the current block
-    // (break/continue/return) or reported a compile error.
     llvm::Value* gen(const std::shared_ptr<Node>& node) {
         std::string type = node->get_type();
         if (type == NODE_VALUE) return gen_literal(node);
@@ -244,6 +259,7 @@ class CodeGen {
         if (type == NODE_UNARYOP) return gen_unary_op(node);
         if (type == NODE_IF) return gen_if(node);
         if (type == NODE_FOR) return gen_for(node);
+        if (type == NODE_FOREACH) return gen_foreach(node);
         if (type == NODE_WHILE) return gen_while(node);
         if (type == NODE_REPEAT) return gen_repeat(node);
         if (type == NODE_ALGODEF) return gen_algo_def(node);
@@ -260,8 +276,6 @@ class CodeGen {
         return nullptr;
     }
 
-    // Emits a statement sequence; returns the last statement's value, or
-    // nullptr when the sequence terminated the block (or errored).
     llvm::Value* gen_statements(const NodeList& nodes) {
         llvm::Value* last = nullptr;
         for (const auto& node : nodes) {
@@ -302,7 +316,7 @@ class CodeGen {
     }
 
     llvm::Value* gen_var_assign(const std::shared_ptr<Node>& node) {
-        const std::string name = node->get_name();
+        std::string name = node->get_name();
         std::shared_ptr<Node> rhs = node->get_child()[0];
         if (can_i64_expr(rhs)) {
             llvm::Value* value = gen_i64_expr(rhs);
@@ -312,6 +326,21 @@ class CodeGen {
             known_arrays.erase(name);
             numeric_arrays.erase(name);
             return box_i64(value);
+        }
+
+        // Fast path for `s <- s + rhs` in-place string append.
+        if (rhs->get_type() == NODE_BINOP && rhs->get_tok()->get_type() == TOKEN_ADD &&
+            native_i64_vars.count(name) == 0) {
+            NodeList add_child = rhs->get_child();
+            if (add_child.size() == 2 && add_child[0]->get_type() == NODE_VARACCESS &&
+                add_child[0]->get_name() == name) {
+                llvm::Value* suffix = gen(add_child[1]);
+                if (suffix == nullptr) return nullptr;
+                known_arrays.erase(name);
+                numeric_arrays.erase(name);
+                return builder.CreateCall(get_rt("rt_var_append_str", ptr_ty, {ptr_ty, ptr_ty}),
+                                          {cstring(name), suffix});
+            }
         }
 
         llvm::Value* value = gen(rhs);
@@ -371,7 +400,7 @@ class CodeGen {
         if (!node || node->get_type() != NODE_ALGOCALL) {
             return false;
         }
-        AlgorithmCallNode* call = dynamic_cast<AlgorithmCallNode*>(node.get());
+        auto* call = dynamic_cast<AlgorithmCallNode*>(node.get());
         std::shared_ptr<Node> callee = call->get_call();
         if (callee->get_type() != NODE_MEMACCESS) {
             return false;
@@ -388,7 +417,7 @@ class CodeGen {
 
     bool can_i64_expr(const std::shared_ptr<Node>& node,
                       const std::unordered_set<std::string>* allowed_vars = nullptr,
-                      const std::string& self_name = "", size_t self_arity = 0) {
+                      const std::string& self_name = "", std::size_t self_arity = 0) {
         if (!node) return false;
         if (!native_i64_enabled && allowed_vars == nullptr) return false;
 
@@ -427,7 +456,8 @@ class CodeGen {
             if ((op_type == TOKEN_DIV || op_type == TOKEN_MOD) && known_nonzero_i64(child[1])) {
                 return true;
             }
-            return op_type == TOKEN_KEYWORD && (op->get_value() == "and" || op->get_value() == "or");
+            return op_type == TOKEN_KEYWORD &&
+                   (op->get_value() == "and" || op->get_value() == "or");
         }
         if (type == NODE_ARRACCESS && allowed_vars == nullptr) {
             NodeList child = node->get_child();
@@ -438,20 +468,24 @@ class CodeGen {
             if (allowed_vars == nullptr) {
                 std::string array_name, method_name;
                 NodeList method_args;
-                if (is_direct_array_method_call(node, array_name, method_name, method_args) &&
-                    (method_name == "pop" || method_name == "pop_back") && method_args.empty() &&
-                    numeric_arrays.count(array_name) != 0) {
-                    return true;
+                if (is_direct_array_method_call(node, array_name, method_name, method_args)) {
+                    if ((method_name == "pop" || method_name == "pop_back") &&
+                        method_args.empty() && numeric_arrays.count(array_name) != 0) {
+                        return true;
+                    }
+                    if (method_name == "size" && method_args.empty()) {
+                        return true;
+                    }
                 }
             }
-            AlgorithmCallNode* call = dynamic_cast<AlgorithmCallNode*>(node.get());
+            auto* call = dynamic_cast<AlgorithmCallNode*>(node.get());
             if (call->get_call()->get_type() != NODE_VARACCESS) {
                 return false;
             }
-            const std::string name = call->get_name();
+            std::string name = call->get_name();
             const NodeList& args = call->get_args();
             bool known = false;
-            size_t arity = 0;
+            std::size_t arity = 0;
             if (!self_name.empty() && name == self_name) {
                 known = true;
                 arity = self_arity;
@@ -475,6 +509,14 @@ class CodeGen {
         return false;
     }
 
+    llvm::Value* gen_direct_array_var(const std::string& array_name) {
+        auto hoisted = hoisted_arrays.find(array_name);
+        if (hoisted != hoisted_arrays.end()) {
+            return hoisted->second;
+        }
+        return builder.CreateCall(get_rt("rt_get_var", ptr_ty, {ptr_ty}), {cstring(array_name)});
+    }
+
     llvm::Value* gen_i64_expr(const std::shared_ptr<Node>& node) {
         std::string type = node->get_type();
         if (type == NODE_VALUE) {
@@ -490,7 +532,8 @@ class CodeGen {
                 return builder.CreateNeg(operand);
             }
             if (op->get_type() == TOKEN_KEYWORD && op->get_value() == "not") {
-                return builder.CreateZExt(builder.CreateICmpEQ(operand, builder.getInt64(0)), i64_ty);
+                return builder.CreateZExt(builder.CreateICmpEQ(operand, builder.getInt64(0)),
+                                          i64_ty);
             }
             return operand;
         }
@@ -505,12 +548,18 @@ class CodeGen {
             if (op_type == TOKEN_MUL) return builder.CreateMul(lhs, rhs);
             if (op_type == TOKEN_DIV) return builder.CreateSDiv(lhs, rhs);
             if (op_type == TOKEN_MOD) return builder.CreateSRem(lhs, rhs);
-            if (op_type == TOKEN_EQUAL) return builder.CreateZExt(builder.CreateICmpEQ(lhs, rhs), i64_ty);
-            if (op_type == TOKEN_NEQ) return builder.CreateZExt(builder.CreateICmpNE(lhs, rhs), i64_ty);
-            if (op_type == TOKEN_LESS) return builder.CreateZExt(builder.CreateICmpSLT(lhs, rhs), i64_ty);
-            if (op_type == TOKEN_GREATER) return builder.CreateZExt(builder.CreateICmpSGT(lhs, rhs), i64_ty);
-            if (op_type == TOKEN_LEQ) return builder.CreateZExt(builder.CreateICmpSLE(lhs, rhs), i64_ty);
-            if (op_type == TOKEN_GEQ) return builder.CreateZExt(builder.CreateICmpSGE(lhs, rhs), i64_ty);
+            if (op_type == TOKEN_EQUAL)
+                return builder.CreateZExt(builder.CreateICmpEQ(lhs, rhs), i64_ty);
+            if (op_type == TOKEN_NEQ)
+                return builder.CreateZExt(builder.CreateICmpNE(lhs, rhs), i64_ty);
+            if (op_type == TOKEN_LESS)
+                return builder.CreateZExt(builder.CreateICmpSLT(lhs, rhs), i64_ty);
+            if (op_type == TOKEN_GREATER)
+                return builder.CreateZExt(builder.CreateICmpSGT(lhs, rhs), i64_ty);
+            if (op_type == TOKEN_LEQ)
+                return builder.CreateZExt(builder.CreateICmpSLE(lhs, rhs), i64_ty);
+            if (op_type == TOKEN_GEQ)
+                return builder.CreateZExt(builder.CreateICmpSGE(lhs, rhs), i64_ty);
             if (op_type == TOKEN_KEYWORD && op->get_value() == "and") {
                 return builder.CreateZExt(
                     builder.CreateAnd(builder.CreateICmpNE(lhs, builder.getInt64(0)),
@@ -529,22 +578,25 @@ class CodeGen {
             std::string array_name = child[0]->get_name();
             llvm::Value* container = gen_direct_array_var(array_name);
             llvm::Value* index = gen_i64_expr(child[1]);
-            llvm::Value* value =
-                builder.CreateCall(get_rt("rt_array_get_i64", ptr_ty, {ptr_ty, i64_ty}),
-                                   {container, index});
-            return as_int(value);
+            return builder.CreateCall(get_rt("rt_array_get_i64_raw", i64_ty, {ptr_ty, i64_ty}),
+                                      {container, index});
         }
         if (type == NODE_ALGOCALL) {
             std::string array_name, method_name;
             NodeList method_args;
-            if (is_direct_array_method_call(node, array_name, method_name, method_args) &&
-                (method_name == "pop" || method_name == "pop_back") && method_args.empty() &&
-                numeric_arrays.count(array_name) != 0) {
-                return builder.CreateCall(get_rt("rt_array_pop_i64", i64_ty, {ptr_ty}),
-                                          {gen_direct_array_var(array_name)});
+            if (is_direct_array_method_call(node, array_name, method_name, method_args)) {
+                if ((method_name == "pop" || method_name == "pop_back") && method_args.empty() &&
+                    numeric_arrays.count(array_name) != 0) {
+                    return builder.CreateCall(get_rt("rt_array_pop_i64", i64_ty, {ptr_ty}),
+                                              {gen_direct_array_var(array_name)});
+                }
+                if (method_name == "size" && method_args.empty()) {
+                    return builder.CreateCall(get_rt("rt_array_len", i64_ty, {ptr_ty}),
+                                              {gen_direct_array_var(array_name)});
+                }
             }
-            AlgorithmCallNode* call = dynamic_cast<AlgorithmCallNode*>(node.get());
-            const std::string name = call->get_name();
+            auto* call = dynamic_cast<AlgorithmCallNode*>(node.get());
+            std::string name = call->get_name();
             llvm::Function* fn = native_i64_algos.at(name).fn;
             std::vector<llvm::Value*> args;
             args.reserve(call->get_args().size());
@@ -568,14 +620,22 @@ class CodeGen {
             return gen_short_circuit(node, op->get_value() == "and");
         }
 
-        static const std::map<std::string, int64_t> OP_CODES{
-            {TOKEN_ADD, RT_OP_ADD},         {TOKEN_SUB, RT_OP_SUB}, {TOKEN_MUL, RT_OP_MUL},
-            {TOKEN_DIV, RT_OP_DIV},         {TOKEN_MOD, RT_OP_MOD}, {TOKEN_POW, RT_OP_POW},
-            {TOKEN_EQUAL, RT_OP_EQUAL},     {TOKEN_NEQ, RT_OP_NEQ}, {TOKEN_LESS, RT_OP_LESS},
-            {TOKEN_GREATER, RT_OP_GREATER}, {TOKEN_LEQ, RT_OP_LEQ}, {TOKEN_GEQ, RT_OP_GEQ},
-        };
-        auto code = OP_CODES.find(op->get_type());
-        if (code == OP_CODES.end()) {
+        int64_t op_code = -1;
+        if (op->get_type() == TOKEN_KEYWORD && op->get_value() == "in") {
+            op_code = RT_OP_IN;
+        } else {
+            static const std::map<std::string, int64_t> OP_CODES{
+                {TOKEN_ADD, RT_OP_ADD},         {TOKEN_SUB, RT_OP_SUB}, {TOKEN_MUL, RT_OP_MUL},
+                {TOKEN_DIV, RT_OP_DIV},         {TOKEN_MOD, RT_OP_MOD}, {TOKEN_POW, RT_OP_POW},
+                {TOKEN_EQUAL, RT_OP_EQUAL},     {TOKEN_NEQ, RT_OP_NEQ}, {TOKEN_LESS, RT_OP_LESS},
+                {TOKEN_GREATER, RT_OP_GREATER}, {TOKEN_LEQ, RT_OP_LEQ}, {TOKEN_GEQ, RT_OP_GEQ},
+            };
+            auto code = OP_CODES.find(op->get_type());
+            if (code != OP_CODES.end()) {
+                op_code = code->second;
+            }
+        }
+        if (op_code < 0) {
             error("compile error: unsupported operator " + op->get_type(), node);
             return nullptr;
         }
@@ -586,11 +646,9 @@ class CodeGen {
         llvm::Value* rhs = gen(child[1]);
         if (rhs == nullptr) return nullptr;
         return builder.CreateCall(get_rt("rt_bin_op", ptr_ty, {i64_ty, ptr_ty, ptr_ty}),
-                                  {builder.getInt64(code->second), lhs, rhs});
+                                  {builder.getInt64(op_code), lhs, rhs});
     }
 
-    // Mirrors visit_bin_op's short-circuit `and` / `or`: the result is always
-    // an Int 0/1 derived from as_int().
     llvm::Value* gen_short_circuit(const std::shared_ptr<Node>& node, bool is_and) {
         NodeList child = node->get_child();
         llvm::Value* lhs = gen(child[0]);
@@ -651,6 +709,41 @@ class CodeGen {
 
     /// ---- control flow ----
 
+    void collect_referenced_arrays(const std::shared_ptr<Node>& node, std::set<std::string>& out) {
+        if (!node) return;
+        std::string type = node->get_type();
+        if (type == NODE_ARRACCESS) {
+            NodeList child = node->get_child();
+            if (child.size() == 2 && child[0]->get_type() == NODE_VARACCESS) {
+                out.insert(child[0]->get_name());
+            }
+        } else if (type == NODE_ARRASSIGN) {
+            NodeList child = node->get_child();
+            if (child[0]->get_type() == NODE_ARRACCESS) {
+                NodeList acc = child[0]->get_child();
+                if (acc.size() == 2 && acc[0]->get_type() == NODE_VARACCESS) {
+                    out.insert(acc[0]->get_name());
+                }
+            }
+        } else if (type == NODE_ALGOCALL) {
+            std::string array_name, method_name;
+            NodeList args;
+            if (is_direct_array_method_call(node, array_name, method_name, args)) {
+                out.insert(array_name);
+            }
+        }
+        if (type == NODE_IF) {
+            auto* if_node = dynamic_cast<IfNode*>(node.get());
+            collect_referenced_arrays(if_node->get_condition(), out);
+            for (const auto& e : if_node->get_expr()) collect_referenced_arrays(e, out);
+            for (const auto& e : if_node->get_else()) collect_referenced_arrays(e, out);
+            return;
+        }
+        for (const auto& c : node->get_child()) {
+            collect_referenced_arrays(c, out);
+        }
+    }
+
     bool can_native_for_stmt(const std::shared_ptr<Node>& stmt, const std::string& loop_var) {
         if (stmt->get_type() == NODE_VARASSIGN) {
             return stmt->get_name() != loop_var && can_i64_expr(stmt->get_child()[0]);
@@ -677,13 +770,9 @@ class CodeGen {
         return false;
     }
 
-    llvm::Value* gen_direct_array_var(const std::string& array_name) {
-        return builder.CreateCall(get_rt("rt_get_var", ptr_ty, {ptr_ty}), {cstring(array_name)});
-    }
-
     bool gen_native_for_stmt(const std::shared_ptr<Node>& stmt) {
         if (stmt->get_type() == NODE_VARASSIGN) {
-            const std::string name = stmt->get_name();
+            std::string name = stmt->get_name();
             llvm::Value* value = gen_i64_expr(stmt->get_child()[0]);
             llvm::AllocaInst* slot = ensure_i64_slot(name);
             builder.CreateStore(value, slot);
@@ -698,8 +787,9 @@ class CodeGen {
             llvm::Value* container = gen_direct_array_var(array_name);
             llvm::Value* index = gen_i64_expr(access_child[1]);
             llvm::Value* value = gen_i64_expr(child[1]);
-            builder.CreateCall(get_rt("rt_array_set_i64", ptr_ty, {ptr_ty, i64_ty, i64_ty}),
-                               {container, index, value});
+            builder.CreateCall(
+                get_rt("rt_array_set_i64_raw", builder.getVoidTy(), {ptr_ty, i64_ty, i64_ty}),
+                {container, index, value});
             return true;
         }
         if (stmt->get_type() == NODE_ALGOCALL) {
@@ -710,8 +800,9 @@ class CodeGen {
             }
             llvm::Value* container = gen_direct_array_var(array_name);
             llvm::Value* value = gen_i64_expr(args[0]);
-            builder.CreateCall(get_rt("rt_array_push_i64", ptr_ty, {ptr_ty, i64_ty}),
-                               {container, value});
+            builder.CreateCall(
+                get_rt("rt_array_push_i64_raw", builder.getVoidTy(), {ptr_ty, i64_ty}),
+                {container, value});
             return true;
         }
         return false;
@@ -733,7 +824,7 @@ class CodeGen {
         }
 
         bool ok = (child[2] == nullptr || can_i64_expr(child[2])) && can_i64_expr(child[1]);
-        for (size_t i = 3; ok && i < child.size(); ++i) {
+        for (std::size_t i = 3; ok && i < child.size(); ++i) {
             ok = can_native_for_stmt(child[i], var_name);
         }
 
@@ -772,7 +863,20 @@ class CodeGen {
         builder.CreateBr(step_ok_bb);
 
         builder.SetInsertPoint(step_ok_bb);
-        llvm::Value* iter_mark = frame_mark();
+
+        // Hoist all referenced array pointers out of the native integer loop!
+        std::set<std::string> loop_arrays;
+        for (std::size_t i = 3; i < child.size(); ++i) {
+            collect_referenced_arrays(child[i], loop_arrays);
+        }
+        auto saved_hoisted = hoisted_arrays;
+        for (const auto& arr_name : loop_arrays) {
+            if (hoisted_arrays.count(arr_name) == 0) {
+                hoisted_arrays[arr_name] =
+                    builder.CreateCall(get_rt("rt_get_var", ptr_ty, {ptr_ty}), {cstring(arr_name)});
+            }
+        }
+
         llvm::BasicBlock* header = llvm::BasicBlock::Create(ctx, "for.i64.cond", fn);
         llvm::BasicBlock* body_bb = llvm::BasicBlock::Create(ctx, "for.i64.body", fn);
         llvm::BasicBlock* latch = llvm::BasicBlock::Create(ctx, "for.i64.latch", fn);
@@ -788,8 +892,7 @@ class CodeGen {
                              body_bb, exit_bb);
 
         builder.SetInsertPoint(body_bb);
-        frame_push();
-        for (size_t i = 3; i < child.size(); ++i) {
+        for (std::size_t i = 3; i < child.size(); ++i) {
             gen_native_for_stmt(child[i]);
         }
         builder.CreateBr(latch);
@@ -798,11 +901,10 @@ class CodeGen {
         llvm::Value* next = builder.CreateAdd(builder.CreateLoad(i64_ty, slot), step);
         builder.CreateStore(next, slot);
         native_i64_vars[var_name].dirty = true;
-        frame_release(iter_mark);
         builder.CreateBr(header);
 
         builder.SetInsertPoint(exit_bb);
-        frame_release(iter_mark);
+        hoisted_arrays = std::move(saved_hoisted);
         return make_none();
     }
 
@@ -811,7 +913,7 @@ class CodeGen {
         clear_native_locals();
         bool saved_native_i64_enabled = native_i64_enabled;
         native_i64_enabled = false;
-        IfNode* if_node = dynamic_cast<IfNode*>(node.get());
+        auto* if_node = dynamic_cast<IfNode*>(node.get());
         llvm::Value* cond = gen(if_node->get_condition());
         if (cond == nullptr) {
             native_i64_enabled = saved_native_i64_enabled;
@@ -879,9 +981,7 @@ class CodeGen {
         llvm::Value* mark = frame_mark();
         builder.CreateBr(header);
 
-        // One arena frame per iteration covers the condition and the body.
         builder.SetInsertPoint(header);
-        frame_push();
         llvm::Value* cond = gen(child[0]);
         if (cond == nullptr) return nullptr;
         llvm::Value* enter = builder.CreateICmpEQ(as_int(cond), builder.getInt64(1));
@@ -920,7 +1020,6 @@ class CodeGen {
         builder.CreateBr(body_bb);
 
         builder.SetInsertPoint(body_bb);
-        frame_push();
         loops.push_back({latch, exit_bb, mark, false});
         bool terminated = gen_body(NodeList(child.begin() + 1, child.end()));
         loops.pop_back();
@@ -944,6 +1043,65 @@ class CodeGen {
         return result;
     }
 
+    llvm::Value* gen_foreach(const std::shared_ptr<Node>& node) {
+        flush_native_vars();
+        clear_native_locals();
+        bool saved_native_i64_enabled = native_i64_enabled;
+        native_i64_enabled = false;
+
+        auto* foreach_node = dynamic_cast<ForEachNode*>(node.get());
+        llvm::Value* outer_mark = frame_mark();
+        llvm::Value* raw_iterable = gen(foreach_node->get_iterable());
+        if (raw_iterable == nullptr) {
+            native_i64_enabled = saved_native_i64_enabled;
+            return nullptr;
+        }
+        llvm::Value* iter_arr =
+            builder.CreateCall(get_rt("rt_foreach_prepare", ptr_ty, {ptr_ty}), {raw_iterable});
+        llvm::Value* total_len =
+            builder.CreateCall(get_rt("rt_array_len", i64_ty, {ptr_ty}), {iter_arr});
+
+        llvm::AllocaInst* idx_slot = entry_alloca(i64_ty);
+        builder.CreateStore(builder.getInt64(1), idx_slot);
+        llvm::Value* iter_mark = frame_mark();
+
+        llvm::Function* fn = builder.GetInsertBlock()->getParent();
+        llvm::BasicBlock* header = llvm::BasicBlock::Create(ctx, "foreach.cond", fn);
+        llvm::BasicBlock* body_bb = llvm::BasicBlock::Create(ctx, "foreach.body", fn);
+        llvm::BasicBlock* latch = llvm::BasicBlock::Create(ctx, "foreach.latch", fn);
+        llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, "foreach.exit", fn);
+        builder.CreateBr(header);
+
+        builder.SetInsertPoint(header);
+        llvm::Value* cur_idx = builder.CreateLoad(i64_ty, idx_slot);
+        builder.CreateCondBr(builder.CreateICmpSLE(cur_idx, total_len), body_bb, exit_bb);
+
+        builder.SetInsertPoint(body_bb);
+        builder.CreateCall(
+            get_rt("rt_foreach_step", builder.getVoidTy(), {ptr_ty, i64_ty, ptr_ty}),
+            {iter_arr, builder.CreateLoad(i64_ty, idx_slot), cstring(foreach_node->get_name())});
+        loops.push_back({latch, exit_bb, iter_mark, false});
+        bool terminated = gen_body(foreach_node->get_body());
+        loops.pop_back();
+        if (!errors.empty()) return nullptr;
+        if (!terminated) {
+            builder.CreateBr(latch);
+        }
+
+        builder.SetInsertPoint(latch);
+        llvm::Value* next_idx =
+            builder.CreateAdd(builder.CreateLoad(i64_ty, idx_slot), builder.getInt64(1));
+        builder.CreateStore(next_idx, idx_slot);
+        frame_release(iter_mark);
+        builder.CreateBr(header);
+
+        builder.SetInsertPoint(exit_bb);
+        frame_release(outer_mark);
+        native_i64_enabled = saved_native_i64_enabled;
+        clear_native_locals();
+        return make_none();
+    }
+
     llvm::Value* gen_for(const std::shared_ptr<Node>& node) {
         if (llvm::Value* native = gen_native_for(node)) {
             return native;
@@ -954,7 +1112,6 @@ class CodeGen {
         bool saved_native_i64_enabled = native_i64_enabled;
         native_i64_enabled = false;
         NodeList child = node->get_child();
-        // Evaluation order matches visit_for: assign, step (default 1), end.
         llvm::Value* init = gen(child[0]);
         if (init == nullptr) return nullptr;
         llvm::Value* step = child[2] != nullptr ? gen(child[2]) : make_int(1);
@@ -967,10 +1124,9 @@ class CodeGen {
         llvm::AllocaInst* slot = entry_alloca(ptr_ty);
         builder.CreateStore(init, slot);
 
-        // Dedicated frame keeping the latest loop-variable value alive even if
-        // the body rebinds the variable (the interpreter holds it in a local).
-        llvm::Value* var_frame = frame_mark();
-        frame_push();
+        llvm::Value* var_slot = builder.CreateCall(get_rt("rt_loop_slot_alloc", i64_ty, {}));
+        builder.CreateCall(get_rt("rt_loop_keep", builder.getVoidTy(), {i64_ty, ptr_ty}),
+                           {var_slot, init});
         llvm::Value* iter_mark = frame_mark();
 
         llvm::Function* fn = builder.GetInsertBlock()->getParent();
@@ -988,7 +1144,6 @@ class CodeGen {
         builder.CreateCondBr(keep_going, body_bb, exit_bb);
 
         builder.SetInsertPoint(body_bb);
-        frame_push();
         loops.push_back({latch, exit_bb, iter_mark, false});
         bool terminated = gen_body(NodeList(child.begin() + 3, child.end()));
         loops.pop_back();
@@ -997,8 +1152,6 @@ class CodeGen {
             builder.CreateBr(latch);
         }
 
-        // Latch mirrors visit_for: the next value comes from the value read at
-        // the previous latch, not from body reassignments of the variable.
         builder.SetInsertPoint(latch);
         llvm::Value* next = builder.CreateCall(
             get_rt("rt_bin_op", ptr_ty, {i64_ty, ptr_ty, ptr_ty}),
@@ -1006,21 +1159,19 @@ class CodeGen {
         builder.CreateCall(get_rt("rt_set_var", ptr_ty, {ptr_ty, ptr_ty}),
                            {cstring(var_name), next});
         builder.CreateCall(get_rt("rt_loop_keep", builder.getVoidTy(), {i64_ty, ptr_ty}),
-                           {var_frame, next});
+                           {var_slot, next});
         builder.CreateStore(next, slot);
         frame_release(iter_mark);
         builder.CreateBr(header);
 
         builder.SetInsertPoint(exit_bb);
-        frame_release(var_frame);
+        frame_release(var_slot);
         llvm::Value* result = make_none();
         native_i64_enabled = saved_native_i64_enabled;
         clear_native_locals();
         return result;
     }
 
-    // Emits a loop body (one or more statements). Returns true when the body
-    // terminated the current block (break/continue/return on every path).
     bool gen_body(const NodeList& body) {
         for (const auto& stmt : body) {
             if (gen(stmt) == nullptr) {
@@ -1051,11 +1202,11 @@ class CodeGen {
     }
 
     llvm::Value* gen_return(const std::shared_ptr<Node>& node) {
+        flush_native_vars();
         llvm::Value* value = gen(node->get_child()[0]);
         if (value == nullptr) return nullptr;
         llvm::Function* fn = builder.GetInsertBlock()->getParent();
         if (fn->getName() == "main") {
-            // Top-level `return` does not stop execution in the interpreter.
             return value;
         }
         builder.CreateRet(value);
@@ -1066,13 +1217,13 @@ class CodeGen {
 
     bool can_native_i64_algo_statement(const std::shared_ptr<Node>& stmt,
                                        const std::unordered_set<std::string>& vars,
-                                       const std::string& self_name, size_t self_arity) {
+                                       const std::string& self_name, std::size_t self_arity) {
         if (stmt->get_type() == NODE_RETURN) {
             NodeList child = stmt->get_child();
             return child.size() == 1 && can_i64_expr(child[0], &vars, self_name, self_arity);
         }
         if (stmt->get_type() == NODE_IF) {
-            IfNode* if_node = dynamic_cast<IfNode*>(stmt.get());
+            auto* if_node = dynamic_cast<IfNode*>(stmt.get());
             if (!can_i64_expr(if_node->get_condition(), &vars, self_name, self_arity)) {
                 return false;
             }
@@ -1096,7 +1247,7 @@ class CodeGen {
         if (arg_names.empty()) {
             return false;
         }
-        AlgorithmDefNode* def = dynamic_cast<AlgorithmDefNode*>(node.get());
+        auto* def = dynamic_cast<AlgorithmDefNode*>(node.get());
         if (!def) {
             return false;
         }
@@ -1111,8 +1262,9 @@ class CodeGen {
 
     void emit_native_i64_return(llvm::Value* value) {
         if (active_i64_memo_id && active_i64_memo_arg != nullptr) {
-            builder.CreateCall(get_rt("rt_i64_memo_store", builder.getVoidTy(), {i64_ty, i64_ty, i64_ty}),
-                               {builder.getInt64(*active_i64_memo_id), active_i64_memo_arg, value});
+            builder.CreateCall(
+                get_rt("rt_i64_memo_store", builder.getVoidTy(), {i64_ty, i64_ty, i64_ty}),
+                {builder.getInt64(*active_i64_memo_id), active_i64_memo_arg, value});
         }
         builder.CreateRet(value);
     }
@@ -1125,7 +1277,7 @@ class CodeGen {
                 return true;
             }
             if (stmt->get_type() == NODE_IF) {
-                IfNode* if_node = dynamic_cast<IfNode*>(stmt.get());
+                auto* if_node = dynamic_cast<IfNode*>(stmt.get());
                 llvm::Function* fn = builder.GetInsertBlock()->getParent();
                 llvm::BasicBlock* then_bb = llvm::BasicBlock::Create(ctx, "i64.if.then", fn);
                 llvm::BasicBlock* else_bb = llvm::BasicBlock::Create(ctx, "i64.if.else", fn);
@@ -1193,6 +1345,7 @@ class CodeGen {
         std::vector<LoopContext> saved_loops;
         saved_loops.swap(loops);
         auto saved_native_vars = std::move(native_i64_vars);
+        auto saved_hoisted = std::move(hoisted_arrays);
         auto saved_known_arrays = std::move(known_arrays);
         auto saved_numeric_arrays = std::move(numeric_arrays);
         bool saved_native_enabled = native_i64_enabled;
@@ -1200,6 +1353,7 @@ class CodeGen {
         llvm::Value* saved_memo_arg = active_i64_memo_arg;
 
         native_i64_vars.clear();
+        hoisted_arrays.clear();
         known_arrays.clear();
         numeric_arrays.clear();
         native_i64_enabled = true;
@@ -1208,7 +1362,7 @@ class CodeGen {
 
         llvm::BasicBlock* entry = llvm::BasicBlock::Create(ctx, "entry", fn);
         builder.SetInsertPoint(entry);
-        size_t index = 0;
+        std::size_t index = 0;
         llvm::Value* first_arg = nullptr;
         for (llvm::Argument& arg : fn->args()) {
             if (index == 0) {
@@ -1238,7 +1392,7 @@ class CodeGen {
             active_i64_memo_arg = first_arg;
         }
 
-        AlgorithmDefNode* def = dynamic_cast<AlgorithmDefNode*>(node.get());
+        auto* def = dynamic_cast<AlgorithmDefNode*>(node.get());
         llvm::Value* last = nullptr;
         bool terminated = gen_native_i64_algo_block(def->get_body(), last);
         if (!terminated && !block_terminated()) {
@@ -1246,6 +1400,7 @@ class CodeGen {
         }
 
         native_i64_vars = std::move(saved_native_vars);
+        hoisted_arrays = std::move(saved_hoisted);
         known_arrays = std::move(saved_known_arrays);
         numeric_arrays = std::move(saved_numeric_arrays);
         native_i64_enabled = saved_native_enabled;
@@ -1257,7 +1412,7 @@ class CodeGen {
     }
 
     llvm::Function* emit_algo_function(const std::shared_ptr<Node>& node, const std::string& name) {
-        AlgorithmDefNode* def = dynamic_cast<AlgorithmDefNode*>(node.get());
+        auto* def = dynamic_cast<AlgorithmDefNode*>(node.get());
         llvm::Function* fn = llvm::Function::Create(
             llvm::FunctionType::get(ptr_ty, false), llvm::Function::PrivateLinkage,
             "ps.algo." + std::to_string(algo_counter++) + "." + name, module);
@@ -1265,6 +1420,14 @@ class CodeGen {
         llvm::IRBuilderBase::InsertPoint saved = builder.saveIP();
         std::vector<LoopContext> saved_loops;
         saved_loops.swap(loops);
+        auto saved_native_vars = std::move(native_i64_vars);
+        auto saved_hoisted = std::move(hoisted_arrays);
+        auto saved_known_arrays = std::move(known_arrays);
+        auto saved_numeric_arrays = std::move(numeric_arrays);
+        bool saved_native_enabled = native_i64_enabled;
+
+        clear_native_locals();
+        native_i64_enabled = false;
 
         llvm::BasicBlock* entry = llvm::BasicBlock::Create(ctx, "entry", fn);
         builder.SetInsertPoint(entry);
@@ -1273,6 +1436,11 @@ class CodeGen {
             builder.CreateRet(last != nullptr ? last : make_none());
         }
 
+        native_i64_vars = std::move(saved_native_vars);
+        hoisted_arrays = std::move(saved_hoisted);
+        known_arrays = std::move(saved_known_arrays);
+        numeric_arrays = std::move(saved_numeric_arrays);
+        native_i64_enabled = saved_native_enabled;
         loops.swap(saved_loops);
         builder.restoreIP(saved);
         if (!errors.empty()) {
@@ -1288,14 +1456,16 @@ class CodeGen {
             arg_names.push_back(tok->get_value());
         }
 
-        try_emit_native_i64_algo(node, name, arg_names);
+        if (define_global) {
+            try_emit_native_i64_algo(node, name, arg_names);
+        }
 
         llvm::Function* fn = emit_algo_function(node, name);
         if (fn == nullptr) {
             return nullptr;
         }
 
-        bool memoizable = is_memoizable_numeric_algo(node, name, arg_names);
+        bool memoizable = define_global && is_memoizable_numeric_algo(node, name, arg_names);
         std::string rt_name = define_global ? "rt_define_algo" : "rt_make_algo";
         return builder.CreateCall(get_rt(rt_name, ptr_ty, {ptr_ty, ptr_ty, ptr_ty, i64_ty, i64_ty}),
                                   {cstring(name), fn, string_array(arg_names, "args"),
@@ -1305,21 +1475,35 @@ class CodeGen {
 
     llvm::Value* gen_algo_def(const std::shared_ptr<Node>& node) {
         std::string name = node->get_name();
-        size_t scope = name.find("::");
+        std::size_t scope = name.find("::");
         if (scope == std::string::npos) {
-            // Registration happens at the definition site, like visit_algo_def.
             return gen_algo_value(node, name, true);
         }
 
         std::string struct_name = name.substr(0, scope);
         std::string method_name = name.substr(scope + 2);
-        llvm::Value* method = gen_algo_value(node, name, true);
+        llvm::Value* method = gen_algo_value(node, name, false);
         if (method == nullptr) {
             return nullptr;
         }
+        builder.CreateCall(get_rt("rt_set_var", ptr_ty, {ptr_ty, ptr_ty}), {cstring(name), method});
         builder.CreateCall(get_rt("rt_struct_add_method", ptr_ty, {ptr_ty, ptr_ty, ptr_ty}),
                            {cstring(struct_name), cstring(method_name), method});
         return method;
+    }
+
+    llvm::Value* build_argv(const NodeList& args) {
+        if (args.empty()) {
+            return llvm::ConstantPointerNull::get(ptr_ty);
+        }
+        llvm::ArrayType* argv_ty = llvm::ArrayType::get(ptr_ty, args.size());
+        llvm::AllocaInst* slots = entry_alloca(argv_ty);
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            llvm::Value* arg = gen(args[i]);
+            if (arg == nullptr) return nullptr;
+            builder.CreateStore(arg, builder.CreateConstInBoundsGEP2_64(argv_ty, slots, 0, i));
+        }
+        return slots;
     }
 
     llvm::Value* gen_algo_call(const std::shared_ptr<Node>& node) {
@@ -1329,54 +1513,50 @@ class CodeGen {
 
         std::string array_name, method_name;
         NodeList direct_args;
-        if (is_direct_array_method_call(node, array_name, method_name, direct_args) &&
-            (method_name == "push" || method_name == "push_back") && direct_args.size() == 1 &&
-            can_i64_expr(direct_args[0])) {
-            llvm::Value* raw_value = gen_i64_expr(direct_args[0]);
-            llvm::Value* value = builder.CreateCall(
-                get_rt("rt_array_push_i64", ptr_ty, {ptr_ty, i64_ty}),
-                {gen_direct_array_var(array_name), raw_value});
-            if (numeric_arrays.count(array_name) != 0) {
-                numeric_arrays.insert(array_name);
-            }
-            return value;
-        }
-
         if (is_direct_array_method_call(node, array_name, method_name, direct_args)) {
-            if ((method_name == "push" || method_name == "push_back" ||
-                 method_name == "insert") &&
+            if ((method_name == "push" || method_name == "push_back") && direct_args.size() == 1 &&
+                can_i64_expr(direct_args[0])) {
+                llvm::Value* raw_value = gen_i64_expr(direct_args[0]);
+                return builder.CreateCall(get_rt("rt_array_push_i64", ptr_ty, {ptr_ty, i64_ty}),
+                                          {gen_direct_array_var(array_name), raw_value});
+            }
+            if (method_name == "resize" && direct_args.size() == 1 &&
+                can_i64_expr(direct_args[0])) {
+                llvm::Value* raw_size = gen_i64_expr(direct_args[0]);
+                return builder.CreateCall(get_rt("rt_array_resize_i64", ptr_ty, {ptr_ty, i64_ty}),
+                                          {gen_direct_array_var(array_name), raw_size});
+            }
+            if ((method_name == "push" || method_name == "push_back" || method_name == "insert") &&
                 !direct_args.empty() && !can_i64_expr(direct_args.back())) {
                 numeric_arrays.erase(array_name);
             }
         }
 
         flush_native_vars();
-        AlgorithmCallNode* call = dynamic_cast<AlgorithmCallNode*>(node.get());
+        auto* call = dynamic_cast<AlgorithmCallNode*>(node.get());
         std::shared_ptr<Node> callee_node = call->get_call();
-        llvm::Value* callee;
-        if (callee_node->get_type() == NODE_VARACCESS) {
-            callee = gen_var_access(callee_node);
-        } else {
-            callee = gen(callee_node);
+        const NodeList& args = call->get_args();
+
+        // Direct method call without intermediate BoundMethodValue allocation!
+        if (callee_node->get_type() == NODE_MEMACCESS) {
+            NodeList member_child = callee_node->get_child();
+            llvm::Value* receiver = gen(member_child[0]);
+            if (receiver == nullptr) return nullptr;
+            llvm::Value* argv = build_argv(args);
+            if (!args.empty() && argv == nullptr) return nullptr;
+            return builder.CreateCall(
+                get_rt("rt_call_method", ptr_ty, {ptr_ty, ptr_ty, ptr_ty, i64_ty}),
+                {receiver, cstring(member_child[1]->get_name()), argv,
+                 builder.getInt64(static_cast<int64_t>(args.size()))});
         }
+
+        llvm::Value* callee = callee_node->get_type() == NODE_VARACCESS
+                                  ? gen_var_access(callee_node)
+                                  : gen(callee_node);
         if (callee == nullptr) return nullptr;
 
-        const NodeList& args = call->get_args();
-        llvm::Value* argv;
-        if (args.empty()) {
-            argv = llvm::ConstantPointerNull::get(ptr_ty);
-        } else {
-            llvm::ArrayType* argv_ty = llvm::ArrayType::get(ptr_ty, args.size());
-            llvm::Function* fn = builder.GetInsertBlock()->getParent();
-            llvm::IRBuilder<> tmp(&fn->getEntryBlock(), fn->getEntryBlock().begin());
-            llvm::AllocaInst* slots = tmp.CreateAlloca(argv_ty);
-            for (size_t i = 0; i < args.size(); ++i) {
-                llvm::Value* arg = gen(args[i]);
-                if (arg == nullptr) return nullptr;
-                builder.CreateStore(arg, builder.CreateConstInBoundsGEP2_64(argv_ty, slots, 0, i));
-            }
-            argv = slots;
-        }
+        llvm::Value* argv = build_argv(args);
+        if (!args.empty() && argv == nullptr) return nullptr;
         return builder.CreateCall(
             get_rt("rt_call", ptr_ty, {ptr_ty, ptr_ty, i64_ty}),
             {callee, argv, builder.getInt64(static_cast<int64_t>(args.size()))});
@@ -1413,15 +1593,25 @@ class CodeGen {
     llvm::Value* gen_array(const std::shared_ptr<Node>& node) {
         llvm::Value* array = builder.CreateCall(get_rt("rt_array_new", ptr_ty, {}));
         for (const auto& element : node->get_child()) {
-            llvm::Value* value = gen(element);
-            if (value == nullptr) return nullptr;
-            builder.CreateCall(get_rt("rt_array_push", builder.getVoidTy(), {ptr_ty, ptr_ty}),
-                               {array, value});
+            if (can_i64_expr(element)) {
+                llvm::Value* raw_val = gen_i64_expr(element);
+                builder.CreateCall(
+                    get_rt("rt_array_push_i64_raw", builder.getVoidTy(), {ptr_ty, i64_ty}),
+                    {array, raw_val});
+            } else {
+                llvm::Value* value = gen(element);
+                if (value == nullptr) return nullptr;
+                builder.CreateCall(get_rt("rt_array_push", builder.getVoidTy(), {ptr_ty, ptr_ty}),
+                                   {array, value});
+            }
         }
         return array;
     }
 
     llvm::Value* gen_array_access(const std::shared_ptr<Node>& node) {
+        if (can_i64_expr(node)) {
+            return box_i64(gen_i64_expr(node));
+        }
         NodeList child = node->get_child();
         llvm::Value* container = gen(child[0]);
         if (container == nullptr) return nullptr;
@@ -1438,8 +1628,10 @@ class CodeGen {
             if (object == nullptr) return nullptr;
             llvm::Value* value = gen(child[1]);
             if (value == nullptr) return nullptr;
-            return builder.CreateCall(get_rt("rt_member_assign", ptr_ty, {ptr_ty, ptr_ty, ptr_ty}),
-                                      {object, cstring(member_child[1]->get_name()), value});
+            MemberCacheGlobals ic = create_member_ic();
+            return builder.CreateCall(
+                get_rt("rt_member_set_ic", ptr_ty, {ptr_ty, ptr_ty, ptr_ty, ptr_ty, ptr_ty}),
+                {object, cstring(member_child[1]->get_name()), value, ic.struct_ptr, ic.slot_idx});
         }
         if (child[0]->get_type() != NODE_ARRACCESS) {
             error(
@@ -1463,8 +1655,10 @@ class CodeGen {
         NodeList child = node->get_child();
         llvm::Value* object = gen(child[0]);
         if (object == nullptr) return nullptr;
-        return builder.CreateCall(get_rt("rt_member_access", ptr_ty, {ptr_ty, ptr_ty}),
-                                  {object, cstring(child[1]->get_name())});
+        MemberCacheGlobals ic = create_member_ic();
+        return builder.CreateCall(
+            get_rt("rt_member_get_ic", ptr_ty, {ptr_ty, ptr_ty, ptr_ty, ptr_ty}),
+            {object, cstring(child[1]->get_name()), ic.struct_ptr, ic.slot_idx});
     }
 };
 

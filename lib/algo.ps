@@ -1,0 +1,136 @@
+Algorithm binary_search(arr, target):
+    low <- 1
+    high <- arr.size()
+    while low <= high do
+        mid <- (low + high) / 2
+        if arr[mid] = target then return mid
+        if arr[mid] < target then
+            low <- mid + 1
+        else
+            high <- mid - 1
+    return 0
+
+Algorithm lower_bound(arr, target):
+    low <- 1
+    high <- arr.size() + 1
+    while low < high do
+        mid <- (low + high) / 2
+        if arr[mid] < target then
+            low <- mid + 1
+        else
+            high <- mid
+    return low
+
+Algorithm upper_bound(arr, target):
+    low <- 1
+    high <- arr.size() + 1
+    while low < high do
+        mid <- (low + high) / 2
+        if arr[mid] <= target then
+            low <- mid + 1
+        else
+            high <- mid
+    return low
+
+Algorithm merge_sorted(left_arr, right_arr):
+    out <- {}
+    i <- 1
+    j <- 1
+    n1 <- left_arr.size()
+    n2 <- right_arr.size()
+    while i <= n1 and j <= n2 do
+        if left_arr[i] <= right_arr[j] then
+            out.push(left_arr[i])
+            i <- i + 1
+        else
+            out.push(right_arr[j])
+            j <- j + 1
+    while i <= n1 do
+        out.push(left_arr[i])
+        i <- i + 1
+    while j <= n2 do
+        out.push(right_arr[j])
+        j <- j + 1
+    return out
+
+Algorithm merge_sort(arr):
+    n <- arr.size()
+    if n <= 1 then return arr.slice(1, n)
+    mid <- n / 2
+    left_half <- merge_sort(arr.slice(1, mid))
+    right_half <- merge_sort(arr.slice(mid + 1, n))
+    return merge_sorted(left_half, right_half)
+
+Algorithm quick_sort_range(arr, low, high):
+    if low >= high then return arr
+    pivot <- arr[(low + high) / 2]
+    i <- low
+    j <- high
+    while i <= j do
+        while arr[i] < pivot do
+            i <- i + 1
+        while arr[j] > pivot do
+            j <- j - 1
+        if i <= j then
+            tmp <- arr[i]
+            arr[i] <- arr[j]
+            arr[j] <- tmp
+            i <- i + 1
+            j <- j - 1
+    if low < j then quick_sort_range(arr, low, j)
+    if i < high then quick_sort_range(arr, i, high)
+    return arr
+
+Algorithm quick_sort(arr):
+    if arr.size() <= 1 then return arr
+    return quick_sort_range(arr, 1, arr.size())
+
+Algorithm prefix_sums(arr):
+    pref <- {}
+    running <- 0
+    for x in arr do
+        running <- running + x
+        pref.push(running)
+    return pref
+
+Algorithm kadane_max_subarray(arr):
+    if arr.size() = 0 then return 0
+    best <- arr[1]
+    cur <- arr[1]
+    for i <- 2 to arr.size() do
+        if cur + arr[i] > arr[i] then
+            cur <- cur + arr[i]
+        else
+            cur <- arr[i]
+        if cur > best then
+            best <- cur
+    return best
+
+Algorithm lis_length(arr):
+    tails <- {}
+    for x in arr do
+        pos <- lower_bound(tails, x)
+        if pos > tails.size() then
+            tails.push(x)
+        else
+            tails[pos] <- x
+    return tails.size()
+
+Algorithm edit_distance(s1, s2):
+    n <- s1.size()
+    m <- s2.size()
+    prev <- {}
+    prev.resize(m + 1)
+    for j <- 0 to m do
+        prev[j + 1] <- j
+    for i <- 1 to n do
+        cur <- {}
+        cur.resize(m + 1)
+        cur[1] <- i
+        for j <- 1 to m do
+            cost <- 1
+            if s1[i] = s2[j] then cost <- 0
+            best <- min(prev[j + 1] + 1, cur[j] + 1, prev[j] + cost)
+            cur[j + 1] <- best
+        prev <- cur
+    return prev[m + 1]

@@ -1,0 +1,40 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test-ubuntu:
+    name: Build & Test (Interpreter, LSP, LLVM Compiler)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install LLVM and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential llvm-dev clang lld python3
+
+      - name: Build interpreter and LSP
+        run: |
+          make
+          make lsp
+
+      - name: Run GoogleTest unit tests
+        run: make test
+
+      - name: Build LLVM AOT compiler and run differential tests
+        run: |
+          make compiler
+          make test-compiler
+
+      - name: Smoke-test complexity analyzer CLI
+        run: |
+          ./pseudo --analyze benchmark/pseudo/rbtree_ordered_set.ps
+          ./pseudo --analyze-json test/test_fib.ps > /dev/null

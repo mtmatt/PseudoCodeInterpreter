@@ -1,0 +1,71 @@
+{
+  "Algorithm Definition": {
+    "prefix": "algo",
+    "body": [
+      "Algorithm ${1:solve}(${2:n}):",
+      "    ${0:return n}"
+    ],
+    "description": "Define a Pseudocode Algorithm"
+  },
+  "Struct Definition": {
+    "prefix": "struct",
+    "body": [
+      "Struct ${1:Node}:",
+      "    ${2:value}",
+      "",
+      "    Algorithm ${1:Node} constructor(${3:v}):",
+      "        self.${2:value} <- ${3:v}"
+    ],
+    "description": "Define a Struct with fields and constructor"
+  },
+  "For Range Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:i} <- ${2:1} to ${3:n} do",
+      "    ${0}"
+    ],
+    "description": "1-based inclusive range loop"
+  },
+  "For-In Container Loop": {
+    "prefix": "forin",
+    "body": [
+      "for ${1:item} in ${2:items} do",
+      "    ${0}"
+    ],
+    "description": "Foreach loop over Array, String, or HashTable keys"
+  },
+  "While Loop": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} do",
+      "    ${0}"
+    ],
+    "description": "While loop"
+  },
+  "Repeat-Until Loop": {
+    "prefix": "repeat",
+    "body": [
+      "repeat",
+      "    ${1}",
+      "until ${0:condition}"
+    ],
+    "description": "Repeat block until condition holds"
+  },
+  "If-Then-Else": {
+    "prefix": "ife",
+    "body": [
+      "if ${1:condition} then",
+      "    ${2}",
+      "else",
+      "    ${0}"
+    ],
+    "description": "Conditional if-then-else block"
+  },
+  "Import Standard Library": {
+    "prefix": "imp",
+    "body": [
+      "import ${1|dsa,algo,graph,math|}"
+    ],
+    "description": "Import a Pseudocode standard library module"
+  }
+}

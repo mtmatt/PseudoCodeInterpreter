@@ -192,18 +192,19 @@ int main(int argc, char** argv) {
     llvm::InitializeNativeTargetAsmPrinter();
     llvm::InitializeNativeTargetAsmParser();
 
-    std::string triple_name = llvm::sys::getDefaultTargetTriple();
+    llvm::Triple target_triple(llvm::sys::getDefaultTargetTriple());
     std::string lookup_error;
-    const llvm::Target* target = llvm::TargetRegistry::lookupTarget(triple_name, lookup_error);
+    const llvm::Target* target =
+        llvm::TargetRegistry::lookupTarget("", target_triple, lookup_error);
     if (target == nullptr) {
         std::cout << "target lookup failed: " << lookup_error << "\n";
         return 1;
     }
     llvm::TargetOptions target_options;
-    llvm::TargetMachine* machine = target->createTargetMachine(
-        llvm::Triple(triple_name), "generic", "", target_options, llvm::Reloc::PIC_);
+    llvm::TargetMachine* machine = target->createTargetMachine(target_triple, "generic", "",
+                                                               target_options, llvm::Reloc::PIC_);
     module.setDataLayout(machine->createDataLayout());
-    module.setTargetTriple(llvm::Triple(triple_name));
+    module.setTargetTriple(target_triple);
 
     // Standard O2 pipeline.
     llvm::LoopAnalysisManager lam;

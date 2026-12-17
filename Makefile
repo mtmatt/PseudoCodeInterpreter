@@ -2,12 +2,12 @@ VPATH = src
 CC = g++
 CPPFLAGS = -std=c++17 -O2
 TARGET = pseudo
-SRCS = src/color.cpp src/position.cpp src/token.cpp src/node.cpp src/parser.cpp src/lexer.cpp src/symboltable.cpp src/jit.cpp src/interpreter.cpp src/pseudo.cpp src/shell.cpp src/error.cpp
+SRCS = src/color.cpp src/position.cpp src/token.cpp src/node.cpp src/parser.cpp src/lexer.cpp src/symboltable.cpp src/jit.cpp src/interpreter.cpp src/pseudo.cpp src/complexity.cpp src/shell.cpp src/error.cpp
 LSP_TARGET = pseudo-lsp
-LSP_SRCS = src/color.cpp src/position.cpp src/token.cpp src/node.cpp src/parser.cpp src/lexer.cpp src/lsp.cpp
 BUILD_DIR = build
 OBJS = $(SRCS:src/%.cpp=$(BUILD_DIR)/%.o)
-LSP_OBJS = $(LSP_SRCS:src/%.cpp=$(BUILD_DIR)/%.o)
+CORE_OBJS = $(filter-out $(BUILD_DIR)/shell.o,$(OBJS))
+LSP_OBJS = $(CORE_OBJS) $(BUILD_DIR)/lsp.o
 HEADERS = $(wildcard src/*.h)
 
 # Google Test configuration
@@ -44,13 +44,13 @@ $(BUILD_COV_DIR)/%.o: src/%.cpp $(HEADERS) | $(BUILD_COV_DIR)
 	$(CC) -c $(TEST_CPPFLAGS) $< -o $@
 
 run : $(TARGET)
-	./shell
+	./$(TARGET)
 
 # Runtime library for compiled programs (interpreter core + rt_* shims)
 # Prefer the system ar: GNU binutils ar produces archives Apple's ld rejects.
 AR := $(shell test -x /usr/bin/ar && echo /usr/bin/ar || echo ar)
 RT_LIB = $(BUILD_DIR)/libpseudort.a
-RT_OBJS = $(filter-out $(BUILD_DIR)/shell.o,$(OBJS)) $(BUILD_DIR)/runtime.o
+RT_OBJS = $(CORE_OBJS) $(BUILD_DIR)/runtime.o
 
 $(RT_LIB): $(RT_OBJS)
 	$(AR) rcs $@ $(RT_OBJS)
@@ -63,7 +63,7 @@ LLVM_INCLUDEDIR = $(shell $(LLVM_CONFIG) --includedir)
 LLVM_LIBDIR = $(shell $(LLVM_CONFIG) --libdir)
 LLVM_COMPILE_FLAGS = -I$(LLVM_INCLUDEDIR) -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS
 PSEUDOC_TARGET = pseudoc
-PSEUDOC_OBJS = $(filter-out $(BUILD_DIR)/shell.o,$(OBJS)) $(BUILD_DIR)/compiler.o $(BUILD_DIR)/pseudoc.o
+PSEUDOC_OBJS = $(CORE_OBJS) $(BUILD_DIR)/compiler.o $(BUILD_DIR)/pseudoc.o
 
 $(BUILD_DIR)/compiler.o: src/compiler.cpp $(HEADERS) | $(BUILD_DIR)
 	$(CC) -c $(CPPFLAGS) $(LLVM_COMPILE_FLAGS) src/compiler.cpp -o $@
@@ -84,7 +84,7 @@ GTEST_HEADERS = $(GTEST_DIR)/include/gtest/*.h \
 $(BUILD_DIR)/gtest-all.o: $(GTEST_DIR)/src/gtest-all.cc $(GTEST_HEADERS) | $(BUILD_DIR)
 	$(CC) $(TEST_CPPFLAGS) -I$(GTEST_DIR) -c $(GTEST_DIR)/src/gtest-all.cc -o $@
 
-$(BUILD_DIR)/unittest.o: test/unittest.cpp $(GTEST_HEADERS) | $(BUILD_DIR)
+$(BUILD_DIR)/unittest.o: test/unittest.cpp $(HEADERS) $(GTEST_HEADERS) | $(BUILD_DIR)
 	$(CC) $(TEST_CPPFLAGS) -c test/unittest.cpp -o $@
 
 $(TEST_TARGET): $(BUILD_COV_DIR) $(TEST_OBJS) $(BUILD_DIR)/gtest-all.o $(BUILD_DIR)/unittest.o
@@ -96,14 +96,17 @@ test: $(TEST_TARGET)
 coverage: test
 	gcov -r -o $(BUILD_COV_DIR) $(filter-out src/shell.cpp, $(SRCS))
 
-test-compiler: $(TARGET)
+test-compiler: $(TARGET) $(PSEUDOC_TARGET)
 	bash test/compiler_tests.sh
 
-.PHONY: clean all test coverage lsp test-compiler runtime compiler
+vsix:
+	python3 editors/vscode/pack_vsix.py
+
+.PHONY: clean all test coverage lsp test-compiler runtime compiler vsix
 lsp: $(LSP_TARGET)
 
 clean:
-	rm -rf $(BUILD_DIR) $(BUILD_COV_DIR) $(TARGET) $(LSP_TARGET) $(TEST_TARGET) *.gcov
+	rm -rf $(BUILD_DIR) $(BUILD_COV_DIR) $(TARGET) $(LSP_TARGET) $(PSEUDOC_TARGET) shell $(TEST_TARGET) *.gcov
 all: clean $(TARGET) $(LSP_TARGET)
 install:
 	cp $(TARGET) /usr/local/bin/

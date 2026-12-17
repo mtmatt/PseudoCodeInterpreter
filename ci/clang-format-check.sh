@@ -14,7 +14,10 @@ else
     fi
 fi
 
-mapfile -t files < <(
+files=()
+while IFS= read -r line; do
+    [[ -n "${line}" ]] && files+=("${line}")
+done < <(
     printf '%s\n' "${changed_files}" \
         | grep -E '\.(c|cc|cpp|h)$' \
         | grep -Ev '^(googletest/|editors/zed/grammars/pseudocode/src/parser\.c$)' \

@@ -1,0 +1,34 @@
+{
+  "comments": {
+    "lineComment": "//"
+  },
+  "brackets": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"]
+  ],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "\"", "close": "\"", "notIn": ["string", "comment"] }
+  ],
+  "surroundingPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["\"", "\""]
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?:(?:Algorithm|Struct)\\b.*:\\s*|(?:if|else\\s+if)\\b.*\\bthen\\s*|else\\s*|(?:for|while)\\b.*\\bdo\\s*|repeat\\s*)(?:\\/\\/.*)?$",
+    "decreaseIndentPattern": "^\\s*(?:else\\b|until\\b)"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*(?:(?:Algorithm|Struct)\\b.*:|.*\\b(?:then|do)|else|repeat)\\s*(?:\\/\\/.*)?$",
+      "action": {
+        "indent": "indent"
+      }
+    }
+  ]
+}

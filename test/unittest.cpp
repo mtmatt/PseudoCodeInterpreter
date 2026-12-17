@@ -1,19 +1,26 @@
-#include <cstdio>
 #include <gtest/gtest.h>
-#include <token.h>
-#include <lexer.h>
-#include <symboltable.h>
-#include <value.h>
-#include <parser.h>
-#include <interpreter.h>
-#include <pseudo.h>
+
+#include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <system_error>
+
+#include "complexity.h"
+#include "interpreter.h"
+#include "lexer.h"
+#include "node.h"
+#include "parser.h"
+#include "pseudo.h"
+#include "symboltable.h"
+#include "token.h"
+#include "value.h"
 
 // Token Tests
 TEST(TokenTest, EmptyTokenInTypeNone) {
-  Token token;
-  EXPECT_EQ(token.get_type(), TOKEN_NONE);
+    Token token;
+    EXPECT_EQ(token.get_type(), TOKEN_NONE);
 }
 
 // Lexer Tests
@@ -24,11 +31,11 @@ TEST(LexerTest, TestIntegerToken) {
     EXPECT_EQ(tokens[0]->get_type(), TOKEN_INT);
 
     // Check value
-    auto intToken = std::dynamic_pointer_cast<TypedToken<int64_t>>(tokens[0]);
+    auto int_token = std::dynamic_pointer_cast<TypedToken<int64_t>>(tokens[0]);
     // Use .get() to avoid overloaded operator! on shared_ptr<Value> (or related types)
-    ASSERT_NE(intToken.get(), nullptr);
+    ASSERT_NE(int_token.get(), nullptr);
     // Note: get_value() returns std::string representation of the value in this codebase
-    EXPECT_EQ(intToken->get_value(), "123");
+    EXPECT_EQ(int_token->get_value(), "123");
 }
 
 TEST(LexerTest, TestFloatToken) {
@@ -37,9 +44,9 @@ TEST(LexerTest, TestFloatToken) {
     ASSERT_EQ(tokens.size(), 1);
     EXPECT_EQ(tokens[0]->get_type(), TOKEN_FLOAT);
 
-    auto floatToken = std::dynamic_pointer_cast<TypedToken<double>>(tokens[0]);
-    ASSERT_NE(floatToken.get(), nullptr);
-    EXPECT_EQ(floatToken->get_value(), "123.456");
+    auto float_token = std::dynamic_pointer_cast<TypedToken<double>>(tokens[0]);
+    ASSERT_NE(float_token.get(), nullptr);
+    EXPECT_EQ(float_token->get_value(), "123.456");
 }
 
 TEST(LexerTest, TestIdentifierToken) {
@@ -48,9 +55,9 @@ TEST(LexerTest, TestIdentifierToken) {
     ASSERT_EQ(tokens.size(), 1);
     EXPECT_EQ(tokens[0]->get_type(), TOKEN_IDENTIFIER);
 
-    auto idToken = std::dynamic_pointer_cast<TypedToken<std::string>>(tokens[0]);
-    ASSERT_NE(idToken.get(), nullptr);
-    EXPECT_EQ(idToken->get_value(), "myVar");
+    auto id_token = std::dynamic_pointer_cast<TypedToken<std::string>>(tokens[0]);
+    ASSERT_NE(id_token.get(), nullptr);
+    EXPECT_EQ(id_token->get_value(), "myVar");
 }
 
 TEST(LexerTest, TestKeywordToken) {
@@ -59,9 +66,9 @@ TEST(LexerTest, TestKeywordToken) {
     ASSERT_EQ(tokens.size(), 1);
     EXPECT_EQ(tokens[0]->get_type(), TOKEN_KEYWORD);
 
-    auto keywordToken = std::dynamic_pointer_cast<TypedToken<std::string>>(tokens[0]);
-    ASSERT_NE(keywordToken.get(), nullptr);
-    EXPECT_EQ(keywordToken->get_value(), "if");
+    auto keyword_token = std::dynamic_pointer_cast<TypedToken<std::string>>(tokens[0]);
+    ASSERT_NE(keyword_token.get(), nullptr);
+    EXPECT_EQ(keyword_token->get_value(), "if");
 }
 
 TEST(LexerTest, TestOperators) {
@@ -104,9 +111,9 @@ TEST(SymbolTableTest, TestSetAndGet) {
     auto retrieved = st.get("x");
     ASSERT_NE(retrieved.get(), nullptr);
 
-    auto intVal = std::dynamic_pointer_cast<TypedValue<int64_t>>(retrieved);
-    ASSERT_NE(intVal.get(), nullptr);
-    EXPECT_EQ(intVal->get_num(), "42");
+    auto int_val = std::dynamic_pointer_cast<TypedValue<int64_t>>(retrieved);
+    ASSERT_NE(int_val.get(), nullptr);
+    EXPECT_EQ(int_val->get_num(), "42");
 }
 
 TEST(SymbolTableTest, TestGetNonExistent) {
@@ -118,8 +125,8 @@ TEST(SymbolTableTest, TestGetNonExistent) {
 
 TEST(SymbolTableTest, TestScope) {
     SymbolTable parent;
-    auto valParent = std::make_shared<TypedValue<int64_t>>(VALUE_INT, 100);
-    parent.set("x", valParent);
+    auto val_parent = std::make_shared<TypedValue<int64_t>>(VALUE_INT, 100);
+    parent.set("x", val_parent);
 
     SymbolTable child(&parent);
 
@@ -129,15 +136,15 @@ TEST(SymbolTableTest, TestScope) {
     EXPECT_EQ(retrieved->get_num(), "100");
 
     // Shadowing
-    auto valChild = std::make_shared<TypedValue<int64_t>>(VALUE_INT, 200);
-    child.set("x", valChild);
+    auto val_child = std::make_shared<TypedValue<int64_t>>(VALUE_INT, 200);
+    child.set("x", val_child);
 
     retrieved = child.get("x");
     EXPECT_EQ(retrieved->get_num(), "200");
 
     // Parent should remain unchanged
-    auto parentRetrieved = parent.get("x");
-    EXPECT_EQ(parentRetrieved->get_num(), "100");
+    auto parent_retrieved = parent.get("x");
+    EXPECT_EQ(parent_retrieved->get_num(), "100");
 }
 
 TEST(SymbolTableTest, TestErase) {
@@ -155,7 +162,8 @@ TEST(SymbolTableTest, TestErase) {
 
 // Interpreter and Parser Tests - Expanded
 
-void check_interpreter(std::string text, std::string expected_val, std::string expected_type = VALUE_INT) {
+void check_interpreter(std::string text, std::string expected_val,
+                       std::string expected_type = VALUE_INT) {
     Lexer lexer("test", text);
     TokenList tokens = lexer.make_tokens();
     Parser parser(tokens);
@@ -166,7 +174,7 @@ void check_interpreter(std::string text, std::string expected_val, std::string e
     Interpreter interpreter(st);
 
     std::shared_ptr<Value> result;
-    for(auto node : ast) {
+    for (auto node : ast) {
         result = interpreter.visit(node);
     }
 
@@ -226,7 +234,8 @@ TEST(InterpreterTest, TestControlFlowFor) {
     // for i <- 1 to 5 step 1 do s <- s + i
     // s starts 0. s becomes 1, 3, 6, 10, 15.
     // Returns {1, 3, 6, 10, 15}
-    check_interpreter("s <- 0; for i <- 1 to 5 step 1 do s <- s + i", "{1, 3, 6, 10, 15}", VALUE_ARRAY);
+    check_interpreter("s <- 0; for i <- 1 to 5 step 1 do s <- s + i", "{1, 3, 6, 10, 15}",
+                      VALUE_ARRAY);
 
     // Default step
     check_interpreter("s <- 0; for i <- 1 to 5 do s <- s + i", "{1, 3, 6, 10, 15}", VALUE_ARRAY);
@@ -325,13 +334,12 @@ TEST(InterpreterTest, TestAssignment) {
 
 TEST(ImportTest, TestImportDsaStack) {
     SymbolTable st;
-    std::string result = run(
-        "test/import_dsa.ps",
-        "import dsa\n"
-        "stack <- Stack()\n"
-        "stack.push(4)\n"
-        "result <- stack.pop()\n",
-        st);
+    std::string result = run("test/import_dsa.ps",
+                             "import dsa\n"
+                             "stack <- Stack()\n"
+                             "stack.push(4)\n"
+                             "result <- stack.pop()\n",
+                             st);
 
     EXPECT_EQ(result, "");
     std::shared_ptr<Value> imported_result = st.get("result");
@@ -341,23 +349,22 @@ TEST(ImportTest, TestImportDsaStack) {
 
 TEST(ImportTest, TestOptimizedDsaCollections) {
     SymbolTable st;
-    std::string result = run(
-        "test/import_dsa_optimized.ps",
-        "import dsa\n"
-        "queue <- Queue()\n"
-        "queue.enqueue(1)\n"
-        "queue.enqueue(2)\n"
-        "first <- queue.dequeue()\n"
-        "front <- queue.front()\n"
-        "list <- LinkedList()\n"
-        "list.append(2)\n"
-        "list.prepend(1)\n"
-        "list.append(3)\n"
-        "second <- list.get(2)\n"
-        "list.set(2, 20)\n"
-        "updated <- list.get(2)\n"
-        "popped <- list.pop_front()\n",
-        st);
+    std::string result = run("test/import_dsa_optimized.ps",
+                             "import dsa\n"
+                             "queue <- Queue()\n"
+                             "queue.enqueue(1)\n"
+                             "queue.enqueue(2)\n"
+                             "first <- queue.dequeue()\n"
+                             "front <- queue.front()\n"
+                             "list <- LinkedList()\n"
+                             "list.append(2)\n"
+                             "list.prepend(1)\n"
+                             "list.append(3)\n"
+                             "second <- list.get(2)\n"
+                             "list.set(2, 20)\n"
+                             "updated <- list.get(2)\n"
+                             "popped <- list.pop_front()\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("first")->get_num(), "1");
@@ -369,21 +376,20 @@ TEST(ImportTest, TestOptimizedDsaCollections) {
 
 TEST(ImportTest, TestDsaTree) {
     SymbolTable st;
-    std::string result = run(
-        "test/import_dsa_tree.ps",
-        "import dsa\n"
-        "tree <- Tree()\n"
-        "empty <- tree.is_empty()\n"
-        "tree.insert(5)\n"
-        "tree.insert(3)\n"
-        "tree.insert(7)\n"
-        "tree.insert(5)\n"
-        "has_three <- tree.contains(3)\n"
-        "missing <- tree.contains(4)\n"
-        "min_value <- tree.min()\n"
-        "max_value <- tree.max()\n"
-        "tree_size <- tree.size()\n",
-        st);
+    std::string result = run("test/import_dsa_tree.ps",
+                             "import dsa\n"
+                             "tree <- Tree()\n"
+                             "empty <- tree.is_empty()\n"
+                             "tree.insert(5)\n"
+                             "tree.insert(3)\n"
+                             "tree.insert(7)\n"
+                             "tree.insert(5)\n"
+                             "has_three <- tree.contains(3)\n"
+                             "missing <- tree.contains(4)\n"
+                             "min_value <- tree.min()\n"
+                             "max_value <- tree.max()\n"
+                             "tree_size <- tree.size()\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("empty")->get_num(), "1");
@@ -396,20 +402,19 @@ TEST(ImportTest, TestDsaTree) {
 
 TEST(ImportTest, TestDsaDsu) {
     SymbolTable st;
-    std::string result = run(
-        "test/import_dsa_dsu.ps",
-        "import dsa\n"
-        "dsu <- DSU()\n"
-        "dsu.make_set(1)\n"
-        "dsu.make_set(2)\n"
-        "dsu.make_set(3)\n"
-        "before <- dsu.connected(1, 3)\n"
-        "dsu.merge(1, 2)\n"
-        "dsu.merge(2, 3)\n"
-        "after <- dsu.connected(1, 3)\n"
-        "root <- dsu.find(3)\n"
-        "set_count <- dsu.size()\n",
-        st);
+    std::string result = run("test/import_dsa_dsu.ps",
+                             "import dsa\n"
+                             "dsu <- DSU()\n"
+                             "dsu.make_set(1)\n"
+                             "dsu.make_set(2)\n"
+                             "dsu.make_set(3)\n"
+                             "before <- dsu.connected(1, 3)\n"
+                             "dsu.merge(1, 2)\n"
+                             "dsu.merge(2, 3)\n"
+                             "after <- dsu.connected(1, 3)\n"
+                             "root <- dsu.find(3)\n"
+                             "set_count <- dsu.size()\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("before")->get_num(), "0");
@@ -428,24 +433,22 @@ TEST(ParserTest, TestMixedMemberIndexChain) {
         "box.items.push(Box())\n"
         "box.items[1].items <- {7}\n"
         "box.items[1].items[1]",
-        "7",
-        VALUE_INT);
+        "7", VALUE_INT);
 }
 
 TEST(InterpreterTest, TestBreakContinueAndShortCircuit) {
     SymbolTable st;
-    std::string result = run(
-        "test/control_flow.ps",
-        "sum <- 0\n"
-        "i <- 0\n"
-        "while i < 10 do\n"
-        "    i <- i + 1\n"
-        "    if i = 3 then continue\n"
-        "    if i = 6 then break\n"
-        "    sum <- sum + i\n"
-        "empty <- {}\n"
-        "guarded <- false and empty[1]\n",
-        st);
+    std::string result = run("test/control_flow.ps",
+                             "sum <- 0\n"
+                             "i <- 0\n"
+                             "while i < 10 do\n"
+                             "    i <- i + 1\n"
+                             "    if i = 3 then continue\n"
+                             "    if i = 6 then break\n"
+                             "    sum <- sum + i\n"
+                             "empty <- {}\n"
+                             "guarded <- false and empty[1]\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("sum")->get_num(), "12");
@@ -454,14 +457,13 @@ TEST(InterpreterTest, TestBreakContinueAndShortCircuit) {
 
 TEST(InterpreterTest, TestArrayInsertRemove) {
     SymbolTable st;
-    std::string result = run(
-        "test/array_insert_remove.ps",
-        "arr <- {1, 3}\n"
-        "arr.insert(2, 2)\n"
-        "removed <- arr.remove(1)\n"
-        "first <- arr[1]\n"
-        "second <- arr[2]\n",
-        st);
+    std::string result = run("test/array_insert_remove.ps",
+                             "arr <- {1, 3}\n"
+                             "arr.insert(2, 2)\n"
+                             "removed <- arr.remove(1)\n"
+                             "first <- arr[1]\n"
+                             "second <- arr[2]\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("removed")->get_num(), "1");
@@ -471,25 +473,24 @@ TEST(InterpreterTest, TestArrayInsertRemove) {
 
 TEST(ImportTest, TestOptimizedRbTree) {
     SymbolTable st;
-    std::string result = run(
-        "test/import_dsa_rbtree.ps",
-        "import dsa\n"
-        "tree <- RBTree()\n"
-        "tree.insert(10)\n"
-        "tree.insert(5)\n"
-        "tree.insert(15)\n"
-        "tree.insert(3)\n"
-        "tree.insert(7)\n"
-        "tree.insert(12)\n"
-        "tree.insert(18)\n"
-        "tree.insert(7)\n"
-        "has_seven <- tree.contains(7)\n"
-        "missing <- tree.contains(9)\n"
-        "min_value <- tree.min()\n"
-        "max_value <- tree.max()\n"
-        "tree_size <- tree.size()\n"
-        "root_color <- tree.root_color()\n",
-        st);
+    std::string result = run("test/import_dsa_rbtree.ps",
+                             "import dsa\n"
+                             "tree <- RBTree()\n"
+                             "tree.insert(10)\n"
+                             "tree.insert(5)\n"
+                             "tree.insert(15)\n"
+                             "tree.insert(3)\n"
+                             "tree.insert(7)\n"
+                             "tree.insert(12)\n"
+                             "tree.insert(18)\n"
+                             "tree.insert(7)\n"
+                             "has_seven <- tree.contains(7)\n"
+                             "missing <- tree.contains(9)\n"
+                             "min_value <- tree.min()\n"
+                             "max_value <- tree.max()\n"
+                             "tree_size <- tree.size()\n"
+                             "root_color <- tree.root_color()\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("has_seven")->get_num(), "1");
@@ -502,20 +503,19 @@ TEST(ImportTest, TestOptimizedRbTree) {
 
 TEST(ImportTest, TestOptimizedBTree) {
     SymbolTable st;
-    std::string result = run(
-        "test/import_dsa_btree.ps",
-        "import dsa\n"
-        "tree <- BTree(2)\n"
-        "for i <- 1 to 20 do\n"
-        "    tree.insert(i)\n"
-        "tree.insert(10)\n"
-        "has_fifteen <- tree.contains(15)\n"
-        "missing <- tree.contains(21)\n"
-        "min_value <- tree.min()\n"
-        "max_value <- tree.max()\n"
-        "tree_size <- tree.size()\n"
-        "tree_height <- tree.height()\n",
-        st);
+    std::string result = run("test/import_dsa_btree.ps",
+                             "import dsa\n"
+                             "tree <- BTree(2)\n"
+                             "for i <- 1 to 20 do\n"
+                             "    tree.insert(i)\n"
+                             "tree.insert(10)\n"
+                             "has_fifteen <- tree.contains(15)\n"
+                             "missing <- tree.contains(21)\n"
+                             "min_value <- tree.min()\n"
+                             "max_value <- tree.max()\n"
+                             "tree_size <- tree.size()\n"
+                             "tree_height <- tree.height()\n",
+                             st);
 
     EXPECT_EQ(result, "");
     EXPECT_EQ(st.get("has_fifteen")->get_num(), "1");
@@ -526,7 +526,344 @@ TEST(ImportTest, TestOptimizedBTree) {
     EXPECT_EQ(st.get("tree_height")->get_num(), "4");
 }
 
-int main(int argc, char *argv[]) {
-  testing::InitGoogleTest(&argc, argv);
-  return RUN_ALL_TESTS();
+TEST(ModernFeaturesTest, TestForEachAndInOperator) {
+    SymbolTable st;
+    std::string result = run("test/modern_foreach.ps",
+                             "arr <- {10, 20, 30}\n"
+                             "arr_sum <- 0\n"
+                             "for v in arr do\n"
+                             "    arr_sum <- arr_sum + v\n"
+                             "has_twenty <- 20 in arr\n"
+                             "no_fifty <- 50 in arr\n"
+                             "chars <- \"\"\n"
+                             "for ch in \"abc\" do\n"
+                             "    chars <- chars + ch + \"-\"\n"
+                             "has_sub <- \"bc\" in \"abcd\"\n"
+                             "ht <- HashTable()\n"
+                             "ht[\"x\"] <- 7\n"
+                             "ht[\"y\"] <- 8\n"
+                             "key_sum <- 0\n"
+                             "for k in ht do\n"
+                             "    key_sum <- key_sum + ht[k]\n"
+                             "has_key <- \"x\" in ht\n",
+                             st);
+
+    EXPECT_EQ(result, "");
+    EXPECT_EQ(st.get("arr_sum")->get_num(), "60");
+    EXPECT_EQ(st.get("has_twenty")->get_num(), "1");
+    EXPECT_EQ(st.get("no_fifty")->get_num(), "0");
+    EXPECT_EQ(st.get("chars")->get_num(), "a-b-c-");
+    EXPECT_EQ(st.get("has_sub")->get_num(), "1");
+    EXPECT_EQ(st.get("key_sum")->get_num(), "15");
+    EXPECT_EQ(st.get("has_key")->get_num(), "1");
+}
+
+TEST(ModernFeaturesTest, TestExtendedStringAndArrayMethods) {
+    SymbolTable st;
+    std::string result = run("test/modern_methods.ps",
+                             "arr <- {5, 1, 4, 2, 3}\n"
+                             "arr.sort()\n"
+                             "sorted_first <- arr.front()\n"
+                             "sorted_idx <- arr.index_of(4)\n"
+                             "sub_arr <- arr.slice(2, 4)\n"
+                             "sub_arr.reverse()\n"
+                             "rev_front <- sub_arr[1]\n"
+                             "s <- \"  Hello, Pseudo World!  \"\n"
+                             "trimmed <- s.trim()\n"
+                             "up <- trimmed.upper()\n"
+                             "lo <- trimmed.lower()\n"
+                             "sw <- trimmed.starts_with(\"Hello\")\n"
+                             "ew <- trimmed.ends_with(\"World!\")\n"
+                             "pos <- trimmed.find(\"Pseudo\")\n"
+                             "rep <- trimmed.replace(\"Pseudo\", \"Fast\")\n"
+                             "parts <- \"a,b,c\".split(\",\")\n"
+                             "part_count <- parts.size()\n"
+                             "part_mid <- parts[2]\n",
+                             st);
+
+    EXPECT_EQ(result, "");
+    EXPECT_EQ(st.get("sorted_first")->get_num(), "1");
+    EXPECT_EQ(st.get("sorted_idx")->get_num(), "4");
+    EXPECT_EQ(st.get("rev_front")->get_num(), "4");
+    EXPECT_EQ(st.get("trimmed")->get_num(), "Hello, Pseudo World!");
+    EXPECT_EQ(st.get("up")->get_num(), "HELLO, PSEUDO WORLD!");
+    EXPECT_EQ(st.get("lo")->get_num(), "hello, pseudo world!");
+    EXPECT_EQ(st.get("sw")->get_num(), "1");
+    EXPECT_EQ(st.get("ew")->get_num(), "1");
+    EXPECT_EQ(st.get("pos")->get_num(), "8");
+    EXPECT_EQ(st.get("rep")->get_num(), "Hello, Fast World!");
+    EXPECT_EQ(st.get("part_count")->get_num(), "3");
+    EXPECT_EQ(st.get("part_mid")->get_num(), "b");
+}
+
+TEST(ModernFeaturesTest, TestNewBuiltinsAndFileIo) {
+    std::filesystem::path tmp_path =
+        std::filesystem::temp_directory_path() / "pseudo_unit_io_test.txt";
+    std::error_code ec;
+    std::filesystem::remove(tmp_path, ec);
+
+    SymbolTable st;
+    std::string script =
+        "neg_i <- int(\"-42\")\n"
+        "abs_i <- abs(neg_i)\n"
+        "mn <- min(9, -3, 4)\n"
+        "mx <- max({2, 19, 7})\n"
+        "ln <- len(\"hello\")\n"
+        "ch_code <- ord(\"A\")\n"
+        "ch_str <- chr(66)\n"
+        "root_val <- int(sqrt(81))\n"
+        "tp <- type({1, 2})\n"
+        "fw <- open(\"" +
+        tmp_path.string() +
+        "\", \"w\")\n"
+        "fw.write_line(\"alpha\")\n"
+        "fw.write_line(\"beta\")\n"
+        "fw.close()\n"
+        "fr <- open(\"" +
+        tmp_path.string() +
+        "\", \"r\")\n"
+        "lines <- fr.read_lines()\n"
+        "fr.close()\n"
+        "line_cnt <- lines.size()\n"
+        "second_line <- lines[2]\n";
+
+    std::string result = run("test/modern_builtins_io.ps", script, st);
+    std::filesystem::remove(tmp_path, ec);
+
+    EXPECT_EQ(result, "");
+    EXPECT_EQ(st.get("neg_i")->get_num(), "-42");
+    EXPECT_EQ(st.get("abs_i")->get_num(), "42");
+    EXPECT_EQ(st.get("mn")->get_num(), "-3");
+    EXPECT_EQ(st.get("mx")->get_num(), "19");
+    EXPECT_EQ(st.get("ln")->get_num(), "5");
+    EXPECT_EQ(st.get("ch_code")->get_num(), "65");
+    EXPECT_EQ(st.get("ch_str")->get_num(), "B");
+    EXPECT_EQ(st.get("root_val")->get_num(), "9");
+    EXPECT_EQ(st.get("tp")->get_num(), VALUE_ARRAY);
+    EXPECT_EQ(st.get("line_cnt")->get_num(), "2");
+    EXPECT_EQ(st.get("second_line")->get_num(), "beta");
+}
+
+TEST(ImportTest, TestDsaDequeHeapAndTreeRemovals) {
+    SymbolTable st;
+    std::string result = run("test/import_dsa_advanced.ps",
+                             "import dsa\n"
+                             "dq <- Deque()\n"
+                             "dq.push_back(2)\n"
+                             "dq.push_front(1)\n"
+                             "dq.push_back(3)\n"
+                             "dq_f <- dq.pop_front()\n"
+                             "dq_b <- dq.pop_back()\n"
+                             "min_h <- MinHeap()\n"
+                             "for x in {7, 2, 9, 1, 5} do\n"
+                             "    min_h.push(x)\n"
+                             "h_min1 <- min_h.pop()\n"
+                             "h_min2 <- min_h.pop()\n"
+                             "max_h <- MaxHeap()\n"
+                             "for x in {7, 2, 9, 1, 5} do\n"
+                             "    max_h.push(x)\n"
+                             "h_max1 <- max_h.pop()\n"
+                             "bst <- Tree()\n"
+                             "for x in {5, 3, 7, 2, 4, 6, 8} do\n"
+                             "    bst.insert(x)\n"
+                             "bst.remove(5)\n"
+                             "bst_ok <- (not bst.contains(5)) and bst.contains(4) and "
+                             "bst.contains(6) and bst.size() = 6\n"
+                             "rbt <- RBTree()\n"
+                             "for i <- 1 to 15 do\n"
+                             "    rbt.insert(i)\n"
+                             "for x in {4, 8, 1, 15, 7} do\n"
+                             "    rbt.remove(x)\n"
+                             "rbt_ok <- (not rbt.contains(8)) and rbt.contains(9) and rbt.min() = "
+                             "2 and rbt.max() = 14 and rbt.size() = 10\n"
+                             "bt <- BTree(2)\n"
+                             "for i <- 1 to 20 do\n"
+                             "    bt.insert(i)\n"
+                             "for x in {1, 10, 15, 20, 6, 7} do\n"
+                             "    bt.remove(x)\n"
+                             "bt_ok <- (not bt.contains(10)) and bt.contains(11) and bt.min() = 2 "
+                             "and bt.max() = 19 and bt.size() = 14\n",
+                             st);
+
+    EXPECT_EQ(result, "");
+    EXPECT_EQ(st.get("dq_f")->get_num(), "1");
+    EXPECT_EQ(st.get("dq_b")->get_num(), "3");
+    EXPECT_EQ(st.get("h_min1")->get_num(), "1");
+    EXPECT_EQ(st.get("h_min2")->get_num(), "2");
+    EXPECT_EQ(st.get("h_max1")->get_num(), "9");
+    EXPECT_EQ(st.get("bst_ok")->get_num(), "1");
+    EXPECT_EQ(st.get("rbt_ok")->get_num(), "1");
+    EXPECT_EQ(st.get("bt_ok")->get_num(), "1");
+}
+
+TEST(ImportTest, TestStdlibMathAlgoAndGraph) {
+    SymbolTable st;
+    std::string result = run("test/import_stdlib_all.ps",
+                             "import math\n"
+                             "import algo\n"
+                             "import graph\n"
+                             "g_val <- gcd(48, 18)\n"
+                             "l_val <- lcm(12, 18)\n"
+                             "mp_val <- mod_pow(2, 10, 1000)\n"
+                             "pr_ok <- is_prime(97) and (not is_prime(91))\n"
+                             "primes <- sieve(20)\n"
+                             "prime_cnt <- primes.size()\n"
+                             "comb <- nCr(10, 3)\n"
+                             "ms <- merge_sort({9, 3, 7, 1, 5})\n"
+                             "qs <- quick_sort({8, 4, 6, 2})\n"
+                             "bs_idx <- binary_search(ms, 7)\n"
+                             "kad <- kadane_max_subarray({-2, 1, -3, 4, -1, 2, 1, -5, 4})\n"
+                             "lis <- lis_length({10, 9, 2, 5, 3, 7, 101, 18})\n"
+                             "gr <- Graph(4, true)\n"
+                             "gr.add_edge(1, 2, 4)\n"
+                             "gr.add_edge(1, 3, 1)\n"
+                             "gr.add_edge(3, 2, 2)\n"
+                             "gr.add_edge(2, 4, 1)\n"
+                             "gr.add_edge(3, 4, 5)\n"
+                             "dist <- gr.dijkstra(1)\n"
+                             "d4 <- dist[4]\n"
+                             "topo <- gr.topological_sort()\n"
+                             "topo_first <- topo[1]\n"
+                             "ug <- Graph(4, false)\n"
+                             "ug.add_edge(1, 2, 1)\n"
+                             "ug.add_edge(2, 3, 2)\n"
+                             "ug.add_edge(1, 3, 5)\n"
+                             "ug.add_edge(3, 4, 3)\n"
+                             "mst_w <- ug.kruskal_mst()\n",
+                             st);
+
+    EXPECT_EQ(result, "");
+    EXPECT_EQ(st.get("g_val")->get_num(), "6");
+    EXPECT_EQ(st.get("l_val")->get_num(), "36");
+    EXPECT_EQ(st.get("mp_val")->get_num(), "24");
+    EXPECT_EQ(st.get("pr_ok")->get_num(), "1");
+    EXPECT_EQ(st.get("prime_cnt")->get_num(), "8");
+    EXPECT_EQ(st.get("comb")->get_num(), "120");
+    EXPECT_EQ(st.get("bs_idx")->get_num(), "4");
+    EXPECT_EQ(st.get("qs")->get_num(), "{2, 4, 6, 8}");
+    EXPECT_EQ(st.get("kad")->get_num(), "6");
+    EXPECT_EQ(st.get("lis")->get_num(), "4");
+    EXPECT_EQ(st.get("d4")->get_num(), "4");
+    EXPECT_EQ(st.get("topo_first")->get_num(), "1");
+    EXPECT_EQ(st.get("mst_w")->get_num(), "6");
+}
+
+TEST(ComplexityAnalyzerTest, TestHybridStaticAndEmpiricalAnalysis) {
+    std::string src =
+        "Algorithm const_fn(n):\n"
+        "    return n * 2 + 1\n"
+        "\n"
+        "Algorithm bin_search(arr, target):\n"
+        "    low <- 1\n"
+        "    high <- arr.size()\n"
+        "    while low <= high do\n"
+        "        mid <- (low + high) / 2\n"
+        "        if arr[mid] = target then return mid\n"
+        "        if arr[mid] < target then low <- mid + 1 else high <- mid - 1\n"
+        "    return 0\n"
+        "\n"
+        "Algorithm auto_fib(n):\n"
+        "    if n <= 1 then return n\n"
+        "    return auto_fib(n - 1) + auto_fib(n - 2)\n"
+        "\n"
+        "Algorithm harmonic_sieve(n):\n"
+        "    cnt <- 0\n"
+        "    for i <- 1 to n do\n"
+        "        for j <- i to n step i do\n"
+        "            cnt <- cnt + 1\n"
+        "    return cnt\n"
+        "\n"
+        "Algorithm mono_stack(arr):\n"
+        "    st <- {}\n"
+        "    for i <- 1 to arr.size() do\n"
+        "        while st.size() > 0 and st.back() < arr[i] do\n"
+        "            st.pop()\n"
+        "        st.push(arr[i])\n"
+        "    return st.size()\n";
+
+    AnalysisOptions opts;
+    opts.run_empirical = true;
+    ProgramComplexityReport rep = ComplexityAnalyzer::analyze_source("test/cx.ps", src, opts);
+    ASSERT_EQ(rep.algorithms.size(), 5U);
+
+    EXPECT_EQ(rep.algorithms[0].worst_time.to_big_o(), "O(1)");
+    EXPECT_TRUE(rep.algorithms[0].empirical.executed);
+    EXPECT_EQ(rep.algorithms[0].empirical.fitted_big_o, "O(1)");
+
+    EXPECT_EQ(rep.algorithms[1].worst_time.to_big_o(), "O(log n)");
+
+    EXPECT_TRUE(rep.algorithms[2].is_auto_memoized);
+    EXPECT_EQ(rep.algorithms[2].unmemoized_time.to_big_o(), "O(1.618^n)");
+    EXPECT_EQ(rep.algorithms[2].worst_time.to_big_o(), "O(n)");
+    EXPECT_TRUE(rep.algorithms[2].empirical.executed);
+    EXPECT_EQ(rep.algorithms[2].empirical.fitted_big_o, "O(n)");
+    EXPECT_EQ(rep.algorithms[2].empirical.unmemoized_fitted_big_o, "O(2^n)");
+
+    EXPECT_EQ(rep.algorithms[3].worst_time.to_big_o(), "O(n log n)");
+
+    EXPECT_TRUE(rep.algorithms[4].has_amortized_note);
+    EXPECT_EQ(rep.algorithms[4].amortized_time.to_big_o(), "O(n)");
+
+    std::string json_out = ComplexityAnalyzer::format_json(rep);
+    EXPECT_NE(json_out.find("\"name\":\"auto_fib\""), std::string::npos);
+}
+
+TEST(ComplexityAnalyzerTest, TestMultiParamAndBivariateSurfaceFitting) {
+    std::string src =
+        "Algorithm bin_search(arr, target):\n"
+        "    low <- 1\n"
+        "    high <- arr.size()\n"
+        "    while low <= high do\n"
+        "        mid <- (low + high) / 2\n"
+        "        if arr[mid] = target then return mid\n"
+        "        if arr[mid] < target then low <- mid + 1 else high <- mid - 1\n"
+        "    return 0\n"
+        "\n"
+        "Algorithm merge_two(a, b):\n"
+        "    out <- {}\n"
+        "    for x in a do\n"
+        "        out.push(x)\n"
+        "    for y in b do\n"
+        "        out.push(y)\n"
+        "    return out\n"
+        "\n"
+        "Algorithm dp_table(n, m):\n"
+        "    acc <- 0\n"
+        "    for i <- 1 to n do\n"
+        "        for j <- 1 to m do\n"
+        "            acc <- acc + i * j\n"
+        "    return acc\n"
+        "\n"
+        "Algorithm grid_paths(n, m):\n"
+        "    if n <= 1 or m <= 1 then return 1\n"
+        "    return grid_paths(n - 1, m) + grid_paths(n, m - 1)\n";
+
+    AnalysisOptions opts;
+    opts.run_empirical = true;
+    ProgramComplexityReport rep = ComplexityAnalyzer::analyze_source("test/cx2d.ps", src, opts);
+    ASSERT_EQ(rep.algorithms.size(), 4U);
+
+    EXPECT_TRUE(rep.algorithms[0].empirical.executed);
+    EXPECT_FALSE(rep.algorithms[0].empirical.is_bivariate);
+    EXPECT_EQ(rep.algorithms[0].empirical.fitted_big_o, "O(log n)");
+
+    EXPECT_TRUE(rep.algorithms[1].empirical.executed);
+    EXPECT_TRUE(rep.algorithms[1].empirical.is_bivariate);
+    EXPECT_EQ(rep.algorithms[1].empirical.fitted_big_o, "O(n + m)");
+
+    EXPECT_TRUE(rep.algorithms[2].empirical.executed);
+    EXPECT_TRUE(rep.algorithms[2].empirical.is_bivariate);
+    EXPECT_EQ(rep.algorithms[2].empirical.fitted_big_o, "O(n * m)");
+    EXPECT_GT(rep.algorithms[2].empirical.r_squared, 0.99);
+
+    EXPECT_TRUE(rep.algorithms[3].is_auto_memoized);
+    EXPECT_TRUE(rep.algorithms[3].empirical.executed);
+    EXPECT_TRUE(rep.algorithms[3].empirical.is_bivariate);
+    EXPECT_EQ(rep.algorithms[3].empirical.fitted_big_o, "O(n * m)");
+    EXPECT_EQ(rep.algorithms[3].empirical.unmemoized_fitted_big_o, "O(2^(n + m))");
+}
+
+int main(int argc, char* argv[]) {
+    testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
 }

@@ -1,0 +1,176 @@
+import dsa
+
+Struct Edge:
+    u
+    v
+    w
+
+    Algorithm Edge constructor(u, v, w):
+        self.u <- u
+        self.v <- v
+        self.w <- w
+
+Struct Graph:
+    vertex_count
+    directed
+    adj
+    edges
+
+    Algorithm Graph constructor(vertex_count, directed):
+        self.vertex_count <- vertex_count
+        self.directed <- directed
+        self.adj <- {}
+        self.edges <- {}
+        for i <- 1 to vertex_count do
+            self.adj.push({})
+
+    Algorithm add_edge(u, v, w):
+        self.adj[u].push(Edge(u, v, w))
+        self.edges.push(Edge(u, v, w))
+        if self.directed = false then
+            self.adj[v].push(Edge(v, u, w))
+        return none
+
+    Algorithm add_unweighted_edge(u, v):
+        return self.add_edge(u, v, 1)
+
+    Algorithm add_weighted_edge(u, v, w):
+        return self.add_edge(u, v, w)
+
+    Algorithm bfs(start):
+        visited <- {}
+        visited.resize(self.vertex_count)
+        for i <- 1 to self.vertex_count do
+            visited[i] <- 0
+        order <- {}
+        q <- Queue()
+        visited[start] <- 1
+        q.enqueue(start)
+        while not q.is_empty() do
+            u <- q.dequeue()
+            order.push(u)
+            for e in self.adj[u] do
+                if visited[e.v] = 0 then
+                    visited[e.v] <- 1
+                    q.enqueue(e.v)
+        return order
+
+    Algorithm shortest_hops(start):
+        dist <- {}
+        dist.resize(self.vertex_count)
+        for i <- 1 to self.vertex_count do
+            dist[i] <- -1
+        q <- Queue()
+        dist[start] <- 0
+        q.enqueue(start)
+        while not q.is_empty() do
+            u <- q.dequeue()
+            for e in self.adj[u] do
+                if dist[e.v] = -1 then
+                    dist[e.v] <- dist[u] + 1
+                    q.enqueue(e.v)
+        return dist
+
+    Algorithm dfs_visit(u, visited, order):
+        visited[u] <- 1
+        order.push(u)
+        for e in self.adj[u] do
+            if visited[e.v] = 0 then
+                self.dfs_visit(e.v, visited, order)
+        return none
+
+    Algorithm dfs(start):
+        visited <- {}
+        visited.resize(self.vertex_count)
+        for i <- 1 to self.vertex_count do
+            visited[i] <- 0
+        order <- {}
+        self.dfs_visit(start, visited, order)
+        return order
+
+    Algorithm dijkstra(start):
+        inf <- 1000000000000000
+        dist <- {}
+        dist.resize(self.vertex_count)
+        for i <- 1 to self.vertex_count do
+            dist[i] <- inf
+        dist[start] <- 0
+
+        base <- self.vertex_count + 1
+        pq <- MinHeap()
+        pq.push(0 * base + start)
+
+        while not pq.is_empty() do
+            packed <- pq.pop()
+            d <- packed / base
+            u <- packed % base
+            if d <= dist[u] then
+                for e in self.adj[u] do
+                    nd <- d + e.w
+                    if nd < dist[e.v] then
+                        dist[e.v] <- nd
+                        pq.push(nd * base + e.v)
+
+        for i <- 1 to self.vertex_count do
+            if dist[i] >= inf then
+                dist[i] <- -1
+        return dist
+
+    Algorithm topological_sort():
+        indeg <- {}
+        indeg.resize(self.vertex_count)
+        for i <- 1 to self.vertex_count do
+            indeg[i] <- 0
+        for u <- 1 to self.vertex_count do
+            for e in self.adj[u] do
+                indeg[e.v] <- indeg[e.v] + 1
+
+        q <- Queue()
+        for i <- 1 to self.vertex_count do
+            if indeg[i] = 0 then
+                q.enqueue(i)
+
+        order <- {}
+        while not q.is_empty() do
+            u <- q.dequeue()
+            order.push(u)
+            for e in self.adj[u] do
+                indeg[e.v] <- indeg[e.v] - 1
+                if indeg[e.v] = 0 then
+                    q.enqueue(e.v)
+
+        if order.size() != self.vertex_count then
+            return {}
+        return order
+
+    Algorithm kruskal_mst():
+        m <- self.edges.size()
+        sorted_edges <- {}
+        for e in self.edges do
+            sorted_edges.push(e)
+
+        // Insertion / shell sort over Edge weights
+        gap <- m / 2
+        while gap > 0 do
+            for i <- gap + 1 to m do
+                temp <- sorted_edges[i]
+                j <- i
+                while j > gap and sorted_edges[j - gap].w > temp.w do
+                    sorted_edges[j] <- sorted_edges[j - gap]
+                    j <- j - gap
+                sorted_edges[j] <- temp
+            gap <- gap / 2
+
+        dsu <- DSU()
+        for i <- 1 to self.vertex_count do
+            dsu.make_set(i)
+
+        total_weight <- 0
+        used <- 0
+        for e in sorted_edges do
+            if not dsu.connected(e.u, e.v) then
+                dsu.merge(e.u, e.v)
+                total_weight <- total_weight + e.w
+                used <- used + 1
+                if used = self.vertex_count - 1 then break
+        return total_weight

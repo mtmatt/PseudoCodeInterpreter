@@ -10,6 +10,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "token.h"
@@ -22,6 +23,7 @@ const std::string NODE_VARASSIGN("VARASSIGN");
 const std::string NODE_VARACCESS("VARACCESS");
 const std::string NODE_IF("IF");
 const std::string NODE_FOR("FOR");
+const std::string NODE_FOREACH("FOREACH");
 const std::string NODE_WHILE("WHILE");
 const std::string NODE_REPEAT("REPEAT");
 const std::string NODE_ALGODEF("ALGO");
@@ -60,7 +62,7 @@ using NodeList = std::vector<std::shared_ptr<Node>>;
 
 class ErrorNode : public Node {
    public:
-    ErrorNode(std::shared_ptr<Token> _tok) : tok(_tok) {}
+    ErrorNode(std::shared_ptr<Token> _tok) : tok(std::move(_tok)) {}
     std::string get_node() override;
     std::shared_ptr<Token> get_tok() override { return tok; }
     std::string get_type() override { return NODE_ERROR; }
@@ -71,7 +73,7 @@ class ErrorNode : public Node {
 
 class ValueNode : public Node {
    public:
-    ValueNode(std::shared_ptr<Token> _tok) : tok(_tok) {}
+    ValueNode(std::shared_ptr<Token> _tok) : tok(std::move(_tok)) {}
     std::string get_node() override;
     std::string get_type() override { return NODE_VALUE; }
     std::shared_ptr<Token> get_tok() override { return tok; }
@@ -83,11 +85,13 @@ class ValueNode : public Node {
 class BinOpNode : public Node {
    public:
     BinOpNode(std::shared_ptr<Node> left, std::shared_ptr<Node> right, std::shared_ptr<Token> tok)
-        : left_node(left), right_node(right), op_tok(tok) {}
+        : left_node(std::move(left)), right_node(std::move(right)), op_tok(std::move(tok)) {}
     std::string get_node() override;
     NodeList get_child() override;
     std::string get_type() override { return NODE_BINOP; }
     std::shared_ptr<Token> get_tok() override { return op_tok; }
+    const std::shared_ptr<Node>& get_left() const { return left_node; }
+    const std::shared_ptr<Node>& get_right() const { return right_node; }
 
    protected:
     std::shared_ptr<Node> left_node, right_node;
@@ -97,7 +101,7 @@ class BinOpNode : public Node {
 class UnaryOpNode : public Node {
    public:
     UnaryOpNode(std::shared_ptr<Node> _node, std::shared_ptr<Token> tok)
-        : node(_node), op_tok(tok) {}
+        : node(std::move(_node)), op_tok(std::move(tok)) {}
     std::string get_node() override;
     NodeList get_child() override;
     std::string get_type() override { return NODE_UNARYOP; }
@@ -110,21 +114,25 @@ class UnaryOpNode : public Node {
 
 class VarAssignNode : public Node {
    public:
-    VarAssignNode(std::string _name, std::shared_ptr<Node> _node) : name(_name), node(_node) {}
+    VarAssignNode(std::string _name, std::shared_ptr<Node> _node,
+                  std::shared_ptr<Token> _var_tok = nullptr)
+        : name(std::move(_name)), node(std::move(_node)), var_tok(std::move(_var_tok)) {}
     std::string get_node() override;
     NodeList get_child() override { return NodeList{node}; }
     std::string get_type() override { return NODE_VARASSIGN; }
-    std::shared_ptr<Token> get_tok() override { return nullptr; }
+    std::shared_ptr<Token> get_tok() override { return var_tok; }
     std::string get_name() override { return name; }
+    const std::shared_ptr<Node>& get_value_node() const { return node; }
 
    protected:
     std::string name;
     std::shared_ptr<Node> node;
+    std::shared_ptr<Token> var_tok;
 };
 
 class VarAccessNode : public Node {
    public:
-    VarAccessNode(std::shared_ptr<Token> _tok) : tok(_tok) {}
+    VarAccessNode(std::shared_ptr<Token> _tok) : tok(std::move(_tok)) {}
     std::string get_node() override;
     NodeList get_child() override { return NodeList(0); }
     std::string get_type() override { return NODE_VARACCESS; }
@@ -138,14 +146,16 @@ class VarAccessNode : public Node {
 class IfNode : public Node {
    public:
     IfNode(std::shared_ptr<Node> condition, NodeList expr, NodeList _else_node)
-        : condition_node(condition), expr_node(expr), else_node(_else_node) {}
+        : condition_node(std::move(condition)),
+          expr_node(std::move(expr)),
+          else_node(std::move(_else_node)) {}
     std::string get_node() override;
     NodeList get_child() override {
         throw std::runtime_error("should not call get_child on if node");
     }
-    const std::shared_ptr<Node>& get_condition() { return condition_node; }
-    const NodeList& get_expr() { return expr_node; }
-    const NodeList& get_else() { return else_node; }
+    const std::shared_ptr<Node>& get_condition() const { return condition_node; }
+    const NodeList& get_expr() const { return expr_node; }
+    const NodeList& get_else() const { return else_node; }
     std::string get_type() override { return NODE_IF; }
     std::shared_ptr<Token> get_tok() override { return nullptr; }
     std::string get_name() override { return ""; }
@@ -159,16 +169,20 @@ class ForNode : public Node {
    public:
     ForNode(std::shared_ptr<Node> _var_assign, std::shared_ptr<Node> _end_value,
             std::shared_ptr<Node> _step_value, NodeList _body_node)
-        : var_assign(_var_assign),
-          end_value(_end_value),
-          step_value(_step_value),
-          body_node(_body_node) {}
+        : var_assign(std::move(_var_assign)),
+          end_value(std::move(_end_value)),
+          step_value(std::move(_step_value)),
+          body_node(std::move(_body_node)) {}
     std::string get_node() override;
     NodeList get_child() override {
         NodeList child{var_assign, end_value, step_value};
-        for (auto node : body_node) child.push_back(node);
+        for (const auto& node : body_node) child.push_back(node);
         return child;
     }
+    const std::shared_ptr<Node>& get_var_assign() const { return var_assign; }
+    const std::shared_ptr<Node>& get_end_value() const { return end_value; }
+    const std::shared_ptr<Node>& get_step_value() const { return step_value; }
+    const NodeList& get_body() const { return body_node; }
     std::string get_type() override { return NODE_FOR; }
     std::shared_ptr<Token> get_tok() override { return nullptr; }
     std::string get_name() override { return ""; }
@@ -178,16 +192,43 @@ class ForNode : public Node {
     NodeList body_node;
 };
 
+class ForEachNode : public Node {
+   public:
+    ForEachNode(std::shared_ptr<Token> _var_tok, std::shared_ptr<Node> _iterable,
+                NodeList _body_node)
+        : var_tok(std::move(_var_tok)),
+          iterable(std::move(_iterable)),
+          body_node(std::move(_body_node)) {}
+    std::string get_node() override;
+    NodeList get_child() override {
+        NodeList child{iterable};
+        for (const auto& node : body_node) child.push_back(node);
+        return child;
+    }
+    const std::shared_ptr<Node>& get_iterable() const { return iterable; }
+    const NodeList& get_body() const { return body_node; }
+    std::string get_type() override { return NODE_FOREACH; }
+    std::shared_ptr<Token> get_tok() override { return var_tok; }
+    std::string get_name() override { return var_tok->get_value(); }
+
+   protected:
+    std::shared_ptr<Token> var_tok;
+    std::shared_ptr<Node> iterable;
+    NodeList body_node;
+};
+
 class WhileNode : public Node {
    public:
     WhileNode(std::shared_ptr<Node> _condition, NodeList _body_node)
-        : condition(_condition), body_node(_body_node) {}
+        : condition(std::move(_condition)), body_node(std::move(_body_node)) {}
     std::string get_node() override;
     NodeList get_child() override {
         NodeList child{condition};
-        for (auto node : body_node) child.push_back(node);
+        for (const auto& node : body_node) child.push_back(node);
         return child;
     }
+    const std::shared_ptr<Node>& get_condition() const { return condition; }
+    const NodeList& get_body() const { return body_node; }
     std::string get_type() override { return NODE_WHILE; }
     std::shared_ptr<Token> get_tok() override { return nullptr; }
     std::string get_name() override { return ""; }
@@ -200,13 +241,15 @@ class WhileNode : public Node {
 class RepeatNode : public Node {
    public:
     RepeatNode(NodeList _body_node, std::shared_ptr<Node> _condition)
-        : condition(_condition), body_node(_body_node) {}
+        : condition(std::move(_condition)), body_node(std::move(_body_node)) {}
     std::string get_node() override;
     NodeList get_child() override {
         NodeList child{condition};
-        for (auto node : body_node) child.push_back(node);
+        for (const auto& node : body_node) child.push_back(node);
         return child;
     }
+    const std::shared_ptr<Node>& get_condition() const { return condition; }
+    const NodeList& get_body() const { return body_node; }
     std::string get_type() override { return NODE_REPEAT; }
     std::shared_ptr<Token> get_tok() override { return nullptr; }
     std::string get_name() override { return ""; }
@@ -220,7 +263,9 @@ class AlgorithmDefNode : public Node {
    public:
     AlgorithmDefNode(std::shared_ptr<Token> _algo_name, const TokenList& _args_name,
                      NodeList _body_node = {})
-        : algo_name(_algo_name), args_name(_args_name), body_node(_body_node) {}
+        : algo_name(std::move(_algo_name)),
+          args_name(_args_name),
+          body_node(std::move(_body_node)) {}
     std::string get_node() override;
     NodeList get_child() override { return body_node; }
     const NodeList& get_body() const { return body_node; }
@@ -238,12 +283,12 @@ class AlgorithmDefNode : public Node {
 class AlgorithmCallNode : public Node {
    public:
     AlgorithmCallNode(std::shared_ptr<Node> _call_node, const NodeList& _args)
-        : call_node(_call_node), args(_args) {}
+        : call_node(std::move(_call_node)), args(_args) {}
     std::string get_node() override;
     NodeList get_child() override { return args; }
     const NodeList& get_args() const { return args; }
     std::string get_type() override { return NODE_ALGOCALL; }
-    std::shared_ptr<Token> get_tok() override { return nullptr; }
+    std::shared_ptr<Token> get_tok() override { return call_node ? call_node->get_tok() : nullptr; }
     std::string get_name() override { return call_node->get_name(); }
     std::shared_ptr<Node> get_call() { return call_node; }
 
@@ -268,7 +313,7 @@ class ArrayNode : public Node {
 class ArrayAccessNode : public Node {
    public:
     ArrayAccessNode(std::shared_ptr<Node> _arr, std::shared_ptr<Node> _index)
-        : arr(_arr), index(_index) {}
+        : arr(std::move(_arr)), index(std::move(_index)) {}
     std::string get_node() override;
     NodeList get_child() override { return NodeList{arr, index}; }
     std::string get_type() override { return NODE_ARRACCESS; }
@@ -281,7 +326,7 @@ class ArrayAccessNode : public Node {
 class ArrayAssignNode : public Node {
    public:
     ArrayAssignNode(std::shared_ptr<Node> _arr, std::shared_ptr<Node> _value)
-        : arr(_arr), value(_value) {}
+        : arr(std::move(_arr)), value(std::move(_value)) {}
     std::string get_node() override;
     NodeList get_child() override { return NodeList{arr, value}; }
     std::string get_type() override { return NODE_ARRASSIGN; }
@@ -294,11 +339,11 @@ class ArrayAssignNode : public Node {
 class MemberAccessNode : public Node {
    public:
     MemberAccessNode(std::shared_ptr<Node> _obj, std::shared_ptr<Node> _member)
-        : obj(_obj), member(_member) {}
+        : obj(std::move(_obj)), member(std::move(_member)) {}
     std::string get_node() override;
     NodeList get_child() override { return NodeList{obj, member}; }
     std::string get_type() override { return NODE_MEMACCESS; }
-    std::shared_ptr<Token> get_tok() override { return nullptr; }
+    std::shared_ptr<Token> get_tok() override { return member ? member->get_tok() : nullptr; }
 
    protected:
     std::shared_ptr<Node> obj, member;
@@ -308,7 +353,7 @@ class StructDefNode : public Node {
    public:
     StructDefNode(std::shared_ptr<Token> _struct_name, const TokenList& _members,
                   const NodeList& _methods)
-        : struct_name(_struct_name), members(_members), methods(_methods) {}
+        : struct_name(std::move(_struct_name)), members(_members), methods(_methods) {}
     std::string get_node() override;
     NodeList get_child() override { return methods; }
     std::string get_type() override { return NODE_STRUCTDEF; }
@@ -324,7 +369,7 @@ class StructDefNode : public Node {
 
 class ReturnNode : public Node {
    public:
-    ReturnNode(std::shared_ptr<Node> _node) : node(_node) {}
+    ReturnNode(std::shared_ptr<Node> _node) : node(std::move(_node)) {}
     std::string get_node() override { return "RETURN " + node->get_node(); }
     NodeList get_child() override { return NodeList{node}; }
     std::string get_type() override { return NODE_RETURN; }

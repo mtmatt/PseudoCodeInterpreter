@@ -22,15 +22,24 @@ llvm_config="$(command -v llvm-config || echo /opt/homebrew/opt/llvm/bin/llvm-co
 llvm_flags=()
 llvm_filter='cat'
 if "${llvm_config}" --includedir >/dev/null 2>&1; then
-    llvm_flags=("-I$(${llvm_config} --includedir)")
+    llvm_flags=("-isystem" "$(${llvm_config} --includedir)")
 else
     llvm_filter="grep -Ev '^src/(compiler|pseudoc)\\.cpp$'"
 fi
 
-mapfile -t files < <(
+gtest_filter='cat'
+if [[ ! -f googletest/googletest/include/gtest/gtest.h ]]; then
+    gtest_filter="grep -Ev '^test/.*\\.cpp$'"
+fi
+
+files=()
+while IFS= read -r line; do
+    [[ -n "${line}" ]] && files+=("${line}")
+done < <(
     printf '%s\n' "${changed_files}" \
         | grep -E '^(src|test)/.*\.cpp$' \
         | eval "${llvm_filter}" \
+        | eval "${gtest_filter}" \
         || true
 )
 
@@ -42,6 +51,6 @@ fi
 clang-tidy --warnings-as-errors='*' "${files[@]}" -- \
     -std=c++17 \
     -Isrc \
-    -Igoogletest/googletest/include \
-    "${llvm_flags[@]}" \
+    -isystem googletest/googletest/include \
+    ${llvm_flags[@]+"${llvm_flags[@]}"} \
     -pthread

@@ -5,38 +5,38 @@
 #ifndef PARSER_H
 #define PARSER_H
 
-#include <string>
-#include <memory>
 #include <functional>
 #include <map>
+#include <memory>
+#include <string>
+
 #include "node.h"
 #include "token.h"
 
 enum class GrammarProduction {
-    Statement,
-    Expr,
-    CompExpr,
-    ArithExpr,
-    Term,
-    Factor,
-    Power,
-    Call,
-    Atom,
-    ArrayExpr,
-    IfExpr,
-    ForExpr,
-    WhileExpr,
-    RepeatExpr,
-    AlgoDef,
-    StructDef
+    STATEMENT,
+    EXPR,
+    COMP_EXPR,
+    ARITH_EXPR,
+    TERM,
+    FACTOR,
+    POWER,
+    CALL,
+    ATOM,
+    ARRAY_EXPR,
+    IF_EXPR,
+    FOR_EXPR,
+    WHILE_EXPR,
+    REPEAT_EXPR,
+    ALGO_DEF,
+    STRUCT_DEF,
 };
 
 using Grammar = std::map<GrammarProduction, std::string>;
 
 class Parser {
-public:
-    Parser(const TokenList& _tokens)
-        : tokens(_tokens), tok_index(-1) { advance();}
+   public:
+    Parser(const TokenList& _tokens) : tokens(_tokens), tok_index(-1) { advance(); }
     std::shared_ptr<Token> advance();
     std::shared_ptr<Token> back();
     std::shared_ptr<Node> factor(int tab_expect);
@@ -44,7 +44,8 @@ public:
     std::shared_ptr<Node> expr(int tab_expect);
     std::shared_ptr<Node> arith_expr(int tab_expect);
     std::shared_ptr<Node> comp_expr(int tab_expect);
-    std::shared_ptr<Node> array_expr(int tab_expect, const std::string& closing_token = TOKEN_RIGHT_BRACE);
+    std::shared_ptr<Node> array_expr(int tab_expect,
+                                     const std::string& closing_token = TOKEN_RIGHT_BRACE);
     std::shared_ptr<Node> if_expr(int tab_expect);
     std::shared_ptr<Node> for_expr(int tab_expect);
     std::shared_ptr<Node> while_expr(int tab_expect);
@@ -60,13 +61,13 @@ public:
     bool match_keyword(const std::string& keyword) const;
     std::shared_ptr<Node> parse_error(const std::string& message);
     static const Grammar& grammar();
-    
-    std::shared_ptr<Node> bin_op(
-        int tab_expect,
-        std::function<std::shared_ptr<Node>(int)>, 
-        std::vector<std::string>, std::function<std::shared_ptr<Node>(int)>);
+
+    std::shared_ptr<Node> bin_op(int tab_expect, std::function<std::shared_ptr<Node>(int)>,
+                                 std::vector<std::string>,
+                                 std::function<std::shared_ptr<Node>(int)>);
     NodeList parse();
-protected:
+
+   protected:
     TokenList tokens;
     std::shared_ptr<Token> current_tok;
     int64_t tok_index;

@@ -1,295 +1,115 @@
 # PseudoCodeInterpreter
 
-Transform pseudo-code into an executable programming language. Programs can be
-run with the interpreter (`pseudo`) or compiled to native executables with the
-LLVM-based compiler (`pseudoc`).
+Transform pseudocode into a fast, executable programming language. Programs can
+be run interactively or from `.ps` scripts with `pseudo`, compiled to native
+machine code via the LLVM AOT compiler `pseudoc`, and analyzed with a built-in
+**Hybrid Symbolic + Empirical Time/Space Complexity Analyzer**.
 
-## Compiling to Native Code
+See the full language reference in [`docs/README.md`](docs/README.md) and
+performance benchmarks in [`benchmark/README.md`](benchmark/README.md).
 
-Requires LLVM (e.g. `brew install llvm`). Build and use the compiler:
-
-```sh
-make            # interpreter (used as reference by the test suite)
-make compiler   # builds pseudoc and build/libpseudort.a
-./pseudoc program.ps -o program
-./program
-```
-
-Options:
-
-- `-o <output>`: output executable path (defaults to the source basename).
-- `--emit-llvm`: print the generated LLVM IR instead of producing a binary.
-- `--runtime-lib <path>`: explicit path to `libpseudort.a` (also settable via
-  `$PSEUDO_RT_LIB`; by default it is found next to the `pseudoc` binary).
-
-The compiler lowers the AST to LLVM IR (optimized at `-O2`), where each
-language operation calls into a runtime built from the interpreter's own value
-and symbol-table code, so compiled behavior matches the interpreter. Recursive
-pure-numeric algorithms get the same by-argument memoization the interpreter
-applies. Compiled output is verified against the interpreter by
-`make test-compiler` (differential tests in `test/compiler/`).
-
-Current limitations:
-
-- A loop used as a function's implicit return value evaluates to `NONE`
-  instead of the interpreter's collected per-iteration array.
-
-## Data Types
-
-### Integer
-- A standard 64-bit integer.
-
-### Float
-- A standard 64-bit floating-point number.
-
-### String
-- `"This is a string"`: Strings are wrapped in double quotation marks.
-- `"\""`: Escaped double quote (`"`).
-- `"\n"`: Newline.
-- `"\r"`: Carriage return (moves the cursor to the beginning of the line).
-- `"\\"`: Escaped backslash (`\`).
-
-### Array
-- **Initialization**: `arr <- {1, 2, 3}`
-- Arrays are **1-indexed**.
-- Elements of different data types can be stored in the same array.
-- Methods: `push(value)`, `pop()`, `insert(index, value)`, `remove(index)`, `resize(size)`, `size()`, `back()`.
-
-## Built-in Functions
-
-- `print(s)` : Prints the data to the console.
-- `read()` : Reads a single string separated by space, tab, or newline.
-- `read_line()` : Reads an entire line and returns it as a string.
-- `clear()` : Clears the terminal screen.
-- `quit()` : Exits the interpreter.
-- `int(v)`, `float(v)`, `string(v)` : Type conversion functions.
-
-## Imports
-
-Use `import` to load another pseudocode file before the current file is parsed.
-Imported definitions share the same global symbol table as the importing file.
-
-```pseudo
-import dsa
-import "relative/path/to/module.ps"
-```
-
-Bare module names resolve from `lib/<name>.ps`. Quoted paths may point to a
-specific `.ps` file. Imports are loaded once per run and circular imports are
-reported as errors.
-
-## Standard Library
-
-The `dsa` library provides data-structure types:
-
-- `LinkedList`: `append`, `prepend`, `pop_front`, `get`, `set`, `contains`, `size`, `is_empty`
-- `Stack`: `push`, `pop`, `peek`, `size`, `is_empty`
-- `Queue`: `enqueue`, `dequeue`, `front`, `size`, `is_empty`
-- `Tree`: `insert`, `contains`, `min`, `max`, `size`, `is_empty`
-- `RBTree`: red-black tree with `insert`, `contains`, `min`, `max`, `size`, `is_empty`, `root_color`
-- `BTree`: degree adjustable B-tree with `insert`, `contains`, `min`, `max`, `size`, `is_empty`, `height`
-- `DSU`: `make_set`, `find`, `merge`, `connected`, `size`
-
-```pseudo
-import dsa
-
-stack <- Stack()
-stack.push(10)
-print(stack.pop())
-```
-
-## Zed Editor Support
-
-This repository includes an unpublished Zed dev extension for `.ps` files. It
-provides syntax highlighting through the bundled Tree-sitter grammar and starts
-the `pseudo-lsp` language server for diagnostics and completions.
-
-Build the interpreter and language server first:
+## Quick Start
 
 ```sh
-make
+make              # builds `pseudo` (interpreter + REPL + complexity analyzer)
+make lsp          # builds `pseudo-lsp` (Language Server Protocol daemon)
+make compiler     # builds `pseudoc` (LLVM AOT compiler) and `build/libpseudort.a`
+make test         # runs the GoogleTest unit test suite
+make test-compiler# runs differential interpreter-vs-LLVM compiler tests
+make vsix         # packages the VS Code extension into an installable .vsix
 ```
 
-Then install the extension in Zed:
-
-1. Open Zed.
-2. Run `zed: install dev extension` from the command palette.
-3. Select the `editors/zed` directory in this repository.
-4. Open a `.ps` file.
-
-When editing files inside this repository, the extension can launch
-`./pseudo-lsp` from the worktree. To use the extension in other projects, put
-`pseudo-lsp` on `PATH` before launching Zed:
+Run, compile, or analyze any `.ps` file:
 
 ```sh
-make lsp
-sudo cp pseudo-lsp /usr/local/bin/pseudo-lsp
+./pseudo program.ps                 # execute script
+./pseudo                            # launch interactive line-editing REPL
+./pseudoc program.ps -o program     # compile to native binary (-O2 LLVM IR)
+./pseudo --analyze program.ps       # run hybrid symbolic + empirical complexity analysis
+./pseudo --analyze-static program.ps# run static asymptotic analysis only
+./pseudo --analyze-json program.ps  # emit structured JSON report (used by VS Code Webview)
 ```
 
-If syntax highlighting does not appear after reinstalling, run
-`zed: open log` and check for grammar compilation errors. The Tree-sitter
-grammar lives in the `editors/zed/grammars/pseudocode` submodule and is
-pinned in `editors/zed/extension.toml`.
+## Hybrid Complexity Analysis Tool
 
-## Expressions & Syntax
+`pseudo --analyze` combines two complementary engines:
 
-### Operators
-- `a <- 10` : Assignment (assigns the value `10` to the variable `a`).
-- `+` : Addition 
-- `-` : Subtraction
-- `*` : Multiplication
-- `/` : Division
-- `%` : Modulo operation
-- `^` : Power (exponentiation)
-- `=` : Equality comparison
-- `!=` : Inequality comparison
-- `<` : Less than
-- `>` : Greater than
-- `<=` : Less than or equal to
-- `>=` : Greater than or equal to
-- `and` : Logical AND
-- `or` : Logical OR
-- `not` : Logical NOT
+1. **Symbolic Static Analyzer**:
+   - Full asymptotic algebra across `O(1)`, `O(log n)`, `O(log^k n)`, `O(sqrt(n))`, `O(n)`, `O(n log n)`, `O(n^k)`, `O(c^n)`, and `O(n!)`.
+   - **Master Theorem** (Cases 1–3) for divide-and-conquer recurrences (`T(n) = a T(n/b) + f(n)`), disjoint range-partition recurrences (`T(n) = T(k) + T(n - k) + f(n)`, distinguishing `Θ(n log n)` average from `O(n^2)` worst-case), and linear/branching decrement recurrences.
+   - **Runtime Auto-Memoization Awareness**: detects when pure numeric recursion (`O(1.618^n)`) collapses to `O(n)` time and `O(n)` cache space under Pseudo's automatic memoization.
+   - **Structural Pattern Detection**: harmonic series (`for j <- i to n step i` -> `O(n log n)`), binary search halving (`O(log n)`), `i * i <= n` trial division (`O(sqrt(n))`), and amortized `O(n)` monotonic-stack / two-pointer loops, plus inter-procedural call-graph propagation and line-level hotspot reports.
+2. **Empirical Dynamic Profiler (1D Curve & 2D Bivariate Surface Fitter)**:
+   - Instruments the interpreter with a step-budgeted `ExecutionMetrics` counter (steps, comparisons, calls, loop iterations, heap allocations, peak recursion stack depth) across 1–3 parameter algorithms — including 1D scaling (`int`, `array`, `string`, `(array, target)`, `(array, 1, n)`, Fibonacci worst-case `(a, b)`, exponent scaling) and **2D asymmetric `(N, M)` bivariate surface fitting** (`O(n + m)`, `O(n * m)`, `O(n log m)`, `O(2^(n + m))`) with `R^2` goodness-of-fit.
 
-### Control Structures
+Inside the interactive REPL (`./pseudo`), use `:analyze <AlgorithmName>`, `:symbols`, or `:help` at any time.
 
-#### If Statement
-- `if condition then expression`
-- `if condition then expression else expression`
+## Language Highlights
+
+### Core Data Types & Operators
+- **Primitives**: 64-bit `Int`, 64-bit `Float`, UTF-8 `Str`, booleans (`true` / `false`), and `none`.
+- **Assignment & Comparisons**: `<-` assignment; `=`, `!=`, `<`, `>`, `<=`, `>=` comparisons; `and`, `or`, `not` short-circuit logic; `in` containment check (`x in arr`, `sub in str`, `key in table`).
+- **1-Indexed `Array`** (`{1, 2, 3}` or `[1, 2, 3]`, backed by an unboxed `int64_t` fast representation for numeric arrays):
+  `push`, `pop`, `front`, `back`, `size`, `is_empty`, `insert`, `remove`, `resize`, `clear`, `sort`, `reverse`, `slice(l, r)`, `contains`, `index_of`.
+- **`Str` Methods**:
+  `size`, `is_empty`, `substr(pos, [len])`, `slice(l, r)`, `find(pat, [start])`, `contains`, `split([delim])`, `trim`, `upper`, `lower`, `starts_with`, `ends_with`, `replace(old, new)`.
+- **`HashTable()`**:
+  `set`, `get`, `contains`, `remove`, `size`, `is_empty`, `keys`, `values`, `clear`, plus `table[key]` indexing and `for k in table do` iteration.
+- **File I/O (`open(path, [mode])`)**:
+  Supports `"r"`, `"w"`, `"a"`, `"rw"` modes with `read()`, `read_line()`, `read_all()`, `read_lines()`, `write(s)`, `write_line(s)`, `eof()`, `is_open()`, and `close()`.
+
+### Control Flow, Functions & Structs
 
 ```pseudo
-if a < b and a >= 10 then
-    a <- 10
-else if a < 20 then
-    a <- 1.5
-else
-    a <- 8
+Algorithm demo(items):
+    items.sort()
+    total <- 0
+    for x in items do
+        if x < 0 then continue
+        total <- total + x
+    return total
 ```
 
-#### For Statement
-- `for var_name <- start_value to end_value [step value] do expr`
+- Range loops (`for i <- 1 to n [step k] do`), container foreach loops (`for x in iterable do`), `while cond do`, and `repeat ... until cond`, all supporting `break` and `continue`.
+- `Algorithm name(params):` definitions with automatic memoization for pure numeric self-recursion.
+- `Struct Name:` definitions with fixed-slot `O(1)` field layout, inline or out-of-line `Algorithm Name::method():` definitions, `constructor`, and `destructor`.
 
-```pseudo
-for i <- 1 to 10 do 
-    i <- i + 1
+### Built-in Functions
+- I/O & System: `print(...)`, `read()`, `read_line()`, `open(path, [mode])`, `clear()`, `quit()`
+- Conversions & Inspection: `int(v)`, `float(v)`, `string(v)`, `type(v)`, `len(v)`, `ord(ch)`, `chr(code)`
+- Math: `abs(x)`, `min(...)`, `max(...)`, `sqrt(x)`
 
-for i <- 1 to 100 step 10 do
-    i <- i + 1
+## Standard Library (`lib/`)
+
+Import modules with `import <name>`:
+
+- **`import dsa`** (`lib/dsa.ps`):
+  - `Stack`, `Queue`, `Deque` (`push_front`, `push_back`, `pop_front`, `pop_back`, `front`, `back`)
+  - `MinHeap` / `Heap` and `MaxHeap` (`push`, `pop`, `peek`, `clear`, `size`, `is_empty`)
+  - `LinkedList` (`append`, `prepend`, `pop_front`, `get`, `set`, `contains`)
+  - `Tree`, `RBTree` (red-black balanced ordered set), and `BTree(degree)` — all supporting `insert`, `remove`, `contains`, `min`, `max`, `size`, `is_empty`
+  - `DSU` (disjoint-set union with path compression and union by rank)
+- **`import math`** (`lib/math.ps`):
+  - `gcd`, `lcm`, `mod_pow`, `factorial`, `nCr`, `is_prime`, `sieve`
+- **`import algo`** (`lib/algo.ps`):
+  - `binary_search`, `lower_bound`, `upper_bound`, `merge_sort`, `quick_sort`, `prefix_sums`, `kadane_max_subarray`, `lis_length`, `edit_distance`
+- **`import graph`** (`lib/graph.ps`):
+  - `Graph(vertex_count, directed)` with `add_edge(u, v, w)`, `add_unweighted_edge(u, v)`, `bfs`, `shortest_hops`, `dfs`, `dijkstra`, `topological_sort`, `kruskal_mst`
+
+## Editor Extensions (VS Code & Zed)
+
+### VS Code Extension (`editors/vscode`)
+Provides full `.ps` syntax highlighting, snippets, zero-dependency `pseudo-lsp` integration (diagnostics, cross-import Go-to-Definition, context-aware `.` completions, Document Symbols, Signature Help, and live **Complexity CodeLens**), one-click Interpreter / LLVM Native execution, and an **Interactive Complexity Analysis Webview** with SVG empirical scaling curves and 2D `N × M` bivariate surface heatmaps.
+
+```sh
+make && make lsp && make compiler && make vsix
+code --install-extension editors/vscode/pseudocode-language-support-0.2.0.vsix
+# Or symlink directly for development:
+ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/pseudocode-language-support
 ```
 
-#### While Statement
-- `while condition do expr`
+See [`editors/vscode/README.md`](editors/vscode/README.md) for shortcuts and configuration settings.
 
-```pseudo
-while i < 100 and i > 10 do
-    i <- i * 2
-    i <- i * 3 - 1
-```
-
-Loops support `break` and `continue`.
-
-#### Repeat Statement
-- `repeat expr until condition`
-
-```pseudo
-repeat i <- i * 2 until i > 1000
-```
-
-### Functions
-
-Functions begin with the `Algorithm` keyword. An example of adding two numbers:
-
-```pseudo
-Algorithm add(a, b):
-    return a + b
-```
-
-### Structs
-
-You can define custom data structures with properties and methods using the `Struct` keyword. Class attributes are declared at the beginning of the struct, and methods can be defined either inside or outside the structure block. You can use the scope resolution operator `::` to define methods outside the block.
-
-```pseudo
-Struct List:
-    head
-    tail
-
-    Algorithm List constructor(_head, _tail):
-        self.head <- _head
-        self.tail <- _tail
-
-    Algorithm List destructor():
-        print("Destroying List instance")
-
-    Algorithm get_head():
-        return self.head
-
-    Algorithm set_head(h):
-        self.head <- h
-
-Algorithm List::test():
-    print(self.head)
-    print(self.tail)
-```
-
-**Usage**
-
-You can instantiate a struct by calling its name like a function, passing the necessary arguments to its constructor. Properties and methods are accessed using standard dot (`.`) notation.
-
-```pseudo
-Algorithm main():
-    l <- List(1, 2)
-    print(l.head)
-    
-    l.set_head(10)
-    print(l.get_head())
-    
-    l.test()
-```
-
-## Language Formal Grammar
-
-- **`statement`** :
-    - `NEWLINE* expr (NEWLINE TAB_correct_amount expr)* NEWLINE`
-    - `SEMICOLON* expr (SEMICOLON expr)* SEMICOLON`
-
-- **`expr`** :
-    - `comp-expr ((and|or) comp-expr)*`
-- **`comp-expr`** :
-    - `not comp-expr`
-    - `arith-expr ((EQUAL|NEQ|LESS|GREATER|LEQ|GEQ) arith-expr)*`
-- **`arith-expr`** :
-    - `term ((ADD|SUB) term)*`
-- **`term`** :
-    - `factor ((MUL|DIV|MOD) factor)*`
-- **`factor`** :
-    - `(ADD|SUB) factor`
-    - `power`
-- **`power`** :
-    - `call (POW factor)*`
-- **`call`** :
-    - `atom (LEFT_PAREN expr (COMMA expr)* RIGHT_PAREN)?`
-    - `array-access`
-- **`atom`** :
-    - `INT | FLOAT | STRING`
-    - `IDENTIFIER (ASSIGN expr)?`
-    - `LEFT_PAREN expr RIGHT_PAREN`
-    - `array-expr`
-    - `if-expr`
-    - `for-expr`
-    - `while-expr`
-    - `repeat-expr`
-    - `algo-def`
-- **`array-access`** :
-    - `atom LEFT_SQUARE expr RIGHT_SQUARE`
-- **`array-expr`** :
-    - `LEFT_BRACE (expr (COMMA expr)*)? RIGHT_BRACE`
-- **`if-expr`** :
-    - `if expr then expr (else (if-expr|expr))?`
-- **`for-expr`** :
-    - `for IDENTIFIER ASSIGN expr to expr (step)? expr do expr`    
-- **`while-expr`** :
-    - `while expr do expr`
-- **`repeat-expr`** :
-    - `repeat expr until expr`
-- **`algo-def`** :
-    - `Algorithm IDENTIFIER? LEFT_PAREN (IDENTIFIER (COMMA IDENTIFIER)*)? RIGHT_PAREN COLON expr`
+### Zed Extension (`editors/zed`)
+1. Run `make && make lsp`.
+2. In Zed, run `zed: install dev extension` and select `editors/zed`.

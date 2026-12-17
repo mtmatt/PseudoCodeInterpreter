@@ -1,0 +1,66 @@
+import dsa
+import math
+import algo
+import graph
+
+// 1. Foreach & `in` operator
+arr <- {5, 1, 4, 2, 3}
+total <- 0
+for v in arr do
+    total <- total + v
+print(total, 4 in arr, 9 in arr)
+
+chars <- ""
+for ch in "xyz" do
+    chars <- chars + ch + "."
+print(chars, "yz" in "xyz", "ac" in "xyz")
+
+// 2. Extended Array & String methods + new builtins
+arr.sort()
+print(arr.front(), arr.back(), arr.index_of(4), arr.slice(2, 4))
+s <- "  Hello Pseudo Compiler  "
+t <- s.trim()
+print(t.upper(), t.lower(), t.starts_with("Hello"), t.ends_with("Compiler"), t.replace("Pseudo", "LLVM"))
+parts <- "10:20:30".split(":")
+print(parts.size(), parts[1], parts[3])
+print(int("-42"), abs(-42), min(8, -5, 3), max({4, 19, 2}), len("abcd"), ord("A"), chr(66), int(sqrt(144)), type(arr))
+
+// 3. Expanded DSA: Deque, MinHeap, MaxHeap, Tree/RBTree/BTree remove
+dq <- Deque()
+dq.push_back(20)
+dq.push_front(10)
+dq.push_back(30)
+print(dq.pop_front(), dq.pop_back(), dq.front())
+
+mh <- MinHeap()
+for x in {9, 3, 7, 1, 5} do
+    mh.push(x)
+print(mh.pop(), mh.pop(), mh.peek())
+
+rbt <- RBTree()
+for i <- 1 to 12 do
+    rbt.insert(i)
+for rem in {1, 6, 12, 4} do
+    rbt.remove(rem)
+print(rbt.size(), rbt.min(), rbt.max(), rbt.contains(6), rbt.contains(7))
+
+bt <- BTree(2)
+for i <- 1 to 16 do
+    bt.insert(i)
+for rem in {1, 8, 16, 5, 9} do
+    bt.remove(rem)
+print(bt.size(), bt.min(), bt.max(), bt.contains(8), bt.contains(10))
+
+// 4. Math, Algo & Graph stdlib
+print(gcd(84, 36), lcm(12, 15), mod_pow(3, 7, 1000), is_prime(101), sieve(15).size(), nCr(8, 3))
+sorted_a <- merge_sort({6, 2, 9, 1, 5})
+sorted_b <- quick_sort({10, 4, 8, 3})
+print(sorted_a, sorted_b, binary_search(sorted_a, 5), kadane_max_subarray({-2, 3, -1, 5, -4}), lis_length({3, 10, 2, 1, 20}))
+
+gr <- Graph(4, true)
+gr.add_edge(1, 2, 4)
+gr.add_edge(1, 3, 1)
+gr.add_edge(3, 2, 2)
+gr.add_edge(2, 4, 1)
+dist <- gr.dijkstra(1)
+print(dist[1], dist[2], dist[3], dist[4])

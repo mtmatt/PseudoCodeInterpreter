@@ -5,9 +5,6 @@
 #ifndef JIT_H
 #define JIT_H
 
-#include "node.h"
-#include "symboltable.h"
-#include "value.h"
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -15,29 +12,33 @@
 #include <utility>
 #include <vector>
 
+#include "node.h"
+#include "symboltable.h"
+#include "value.h"
+
 enum class JitOp {
-    PushInt,
-    PushFloat,
-    LoadVar,
-    LoadArray,
-    PushArray,
-    PopArray,
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Pow,
-    Equal,
-    NotEqual,
-    Less,
-    Greater,
-    LessEqual,
-    GreaterEqual,
-    And,
-    Or,
-    Negate,
-    Not,
+    PUSH_INT,
+    PUSH_FLOAT,
+    LOAD_VAR,
+    LOAD_ARRAY,
+    PUSH_ARRAY,
+    POP_ARRAY,
+    ADD,
+    SUB,
+    MUL,
+    DIV,
+    MOD,
+    POW,
+    EQUAL,
+    NOT_EQUAL,
+    LESS,
+    GREATER,
+    LESS_EQUAL,
+    GREATER_EQUAL,
+    AND,
+    OR,
+    NEGATE,
+    NOT,
 };
 
 struct JitInstruction {
@@ -48,18 +49,18 @@ struct JitInstruction {
 };
 
 class JitProgram {
-public:
+   public:
     explicit JitProgram(std::vector<JitInstruction> _instructions)
         : instructions(std::move(_instructions)) {}
 
-    std::optional<std::shared_ptr<Value>> execute(SymbolTable &symbols) const;
+    std::optional<std::shared_ptr<Value>> execute(SymbolTable& symbols) const;
 
-private:
+   private:
     std::vector<JitInstruction> instructions;
 };
 
 class ExpressionJit {
-public:
+   public:
     static std::optional<JitProgram> compile(const std::shared_ptr<Node>& node);
 };
 

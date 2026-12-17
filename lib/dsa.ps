@@ -148,6 +148,214 @@ Struct Queue:
         self.head <- 1
         return none
 
+Struct Deque:
+    front_buf
+    front_head
+    back_buf
+    back_head
+
+    Algorithm Deque constructor():
+        self.front_buf <- {}
+        self.front_head <- 1
+        self.back_buf <- {}
+        self.back_head <- 1
+
+    Algorithm size():
+        f_sz <- self.front_buf.size() - self.front_head + 1
+        if f_sz < 0 then f_sz <- 0
+        b_sz <- self.back_buf.size() - self.back_head + 1
+        if b_sz < 0 then b_sz <- 0
+        return f_sz + b_sz
+
+    Algorithm is_empty():
+        return self.size() = 0
+
+    Algorithm push_front(value):
+        self.front_buf.push(value)
+        return value
+
+    Algorithm push_back(value):
+        self.back_buf.push(value)
+        return value
+
+    Algorithm front():
+        if self.front_buf.size() >= self.front_head then
+            return self.front_buf[self.front_buf.size()]
+        if self.back_buf.size() >= self.back_head then
+            return self.back_buf[self.back_head]
+        return none
+
+    Algorithm back():
+        if self.back_buf.size() >= self.back_head then
+            return self.back_buf[self.back_buf.size()]
+        if self.front_buf.size() >= self.front_head then
+            return self.front_buf[self.front_head]
+        return none
+
+    Algorithm pop_front():
+        if self.front_buf.size() >= self.front_head then
+            val <- self.front_buf.pop()
+            if self.front_buf.size() < self.front_head then
+                self.front_buf <- {}
+                self.front_head <- 1
+            return val
+        if self.back_buf.size() >= self.back_head then
+            val <- self.back_buf[self.back_head]
+            self.back_head <- self.back_head + 1
+            if self.back_head > self.back_buf.size() then
+                self.back_buf <- {}
+                self.back_head <- 1
+            return val
+        return none
+
+    Algorithm pop_back():
+        if self.back_buf.size() >= self.back_head then
+            val <- self.back_buf.pop()
+            if self.back_buf.size() < self.back_head then
+                self.back_buf <- {}
+                self.back_head <- 1
+            return val
+        if self.front_buf.size() >= self.front_head then
+            val <- self.front_buf[self.front_head]
+            self.front_head <- self.front_head + 1
+            if self.front_head > self.front_buf.size() then
+                self.front_buf <- {}
+                self.front_head <- 1
+            return val
+        return none
+
+Struct MinHeap:
+    data
+
+    Algorithm MinHeap constructor():
+        self.data <- {}
+
+    Algorithm size():
+        return self.data.size()
+
+    Algorithm is_empty():
+        return self.data.size() = 0
+
+    Algorithm clear():
+        self.data <- {}
+        return none
+
+    Algorithm peek():
+        if self.data.size() = 0 then return none
+        return self.data[1]
+
+    Algorithm push(value):
+        self.data.push(value)
+        idx <- self.data.size()
+        while idx > 1 do
+            parent <- idx / 2
+            if self.data[parent] <= self.data[idx] then break
+            tmp <- self.data[parent]
+            self.data[parent] <- self.data[idx]
+            self.data[idx] <- tmp
+            idx <- parent
+        return value
+
+    Algorithm pop():
+        n <- self.data.size()
+        if n = 0 then return none
+        top <- self.data[1]
+        last <- self.data.pop()
+        n <- n - 1
+        if n = 0 then return top
+        self.data[1] <- last
+        idx <- 1
+        while idx * 2 <= n do
+            left <- idx * 2
+            right <- left + 1
+            smallest <- left
+            if right <= n and self.data[right] < self.data[left] then
+                smallest <- right
+            if self.data[idx] <= self.data[smallest] then break
+            tmp <- self.data[idx]
+            self.data[idx] <- self.data[smallest]
+            self.data[smallest] <- tmp
+            idx <- smallest
+        return top
+
+Struct Heap:
+    inner
+
+    Algorithm Heap constructor():
+        self.inner <- MinHeap()
+
+    Algorithm push(value):
+        return self.inner.push(value)
+
+    Algorithm pop():
+        return self.inner.pop()
+
+    Algorithm peek():
+        return self.inner.peek()
+
+    Algorithm size():
+        return self.inner.size()
+
+    Algorithm is_empty():
+        return self.inner.is_empty()
+
+    Algorithm clear():
+        return self.inner.clear()
+
+Struct MaxHeap:
+    data
+
+    Algorithm MaxHeap constructor():
+        self.data <- {}
+
+    Algorithm size():
+        return self.data.size()
+
+    Algorithm is_empty():
+        return self.data.size() = 0
+
+    Algorithm clear():
+        self.data <- {}
+        return none
+
+    Algorithm peek():
+        if self.data.size() = 0 then return none
+        return self.data[1]
+
+    Algorithm push(value):
+        self.data.push(value)
+        idx <- self.data.size()
+        while idx > 1 do
+            parent <- idx / 2
+            if self.data[parent] >= self.data[idx] then break
+            tmp <- self.data[parent]
+            self.data[parent] <- self.data[idx]
+            self.data[idx] <- tmp
+            idx <- parent
+        return value
+
+    Algorithm pop():
+        n <- self.data.size()
+        if n = 0 then return none
+        top <- self.data[1]
+        last <- self.data.pop()
+        n <- n - 1
+        if n = 0 then return top
+        self.data[1] <- last
+        idx <- 1
+        while idx * 2 <= n do
+            left <- idx * 2
+            right <- left + 1
+            largest <- left
+            if right <= n and self.data[right] > self.data[left] then
+                largest <- right
+            if self.data[idx] >= self.data[largest] then break
+            tmp <- self.data[idx]
+            self.data[idx] <- self.data[largest]
+            self.data[largest] <- tmp
+            idx <- largest
+        return top
+
 Struct Tree:
     keys
 
@@ -167,6 +375,13 @@ Struct Tree:
             next_keys.push(value)
         self.keys <- next_keys
         return value
+
+    Algorithm remove(value):
+        for i <- 1 to self.keys.size() do
+            if self.keys[i] = value then
+                self.keys.remove(i)
+                return true
+        return false
 
     Algorithm contains(value):
         for i <- 1 to self.keys.size() do
@@ -309,6 +524,136 @@ Struct RBTree:
         self.fix_insert(node)
         return value
 
+    Algorithm find_node(value):
+        current <- self.root
+        while current != 0 do
+            if value = current.value then return current
+            if value < current.value then
+                current <- current.left
+            else
+                current <- current.right
+        return 0
+
+    Algorithm minimum_node(node):
+        current <- node
+        while current.left != 0 do
+            current <- current.left
+        return current
+
+    Algorithm transplant(u, v):
+        if u.parent = 0 then
+            self.root <- v
+        else if u = u.parent.left then
+            u.parent.left <- v
+        else
+            u.parent.right <- v
+        if v != 0 then
+            v.parent <- u.parent
+        return none
+
+    Algorithm fix_delete(x, x_parent):
+        while x != self.root and self.is_black(x) and x_parent != 0 do
+            if x = x_parent.left then
+                w <- x_parent.right
+                if w = 0 then break
+                if self.is_red(w) then
+                    w.color <- "black"
+                    x_parent.color <- "red"
+                    self.rotate_left(x_parent)
+                    w <- x_parent.right
+                if w = 0 then break
+                if self.is_black(w.left) and self.is_black(w.right) then
+                    w.color <- "red"
+                    x <- x_parent
+                    x_parent <- x.parent
+                else
+                    if self.is_black(w.right) then
+                        if w.left != 0 then w.left.color <- "black"
+                        w.color <- "red"
+                        self.rotate_right(w)
+                        w <- x_parent.right
+                    w.color <- x_parent.color
+                    x_parent.color <- "black"
+                    if w.right != 0 then w.right.color <- "black"
+                    self.rotate_left(x_parent)
+                    x <- self.root
+                    x_parent <- 0
+            else
+                w <- x_parent.left
+                if w = 0 then break
+                if self.is_red(w) then
+                    w.color <- "black"
+                    x_parent.color <- "red"
+                    self.rotate_right(x_parent)
+                    w <- x_parent.left
+                if w = 0 then break
+                if self.is_black(w.right) and self.is_black(w.left) then
+                    w.color <- "red"
+                    x <- x_parent
+                    x_parent <- x.parent
+                else
+                    if self.is_black(w.left) then
+                        if w.right != 0 then w.right.color <- "black"
+                        w.color <- "red"
+                        self.rotate_left(w)
+                        w <- x_parent.left
+                    w.color <- x_parent.color
+                    x_parent.color <- "black"
+                    if w.left != 0 then w.left.color <- "black"
+                    self.rotate_right(x_parent)
+                    x <- self.root
+                    x_parent <- 0
+        if x != 0 then
+            x.color <- "black"
+        return none
+
+    Algorithm remove(value):
+        if self.root_exists = false then return false
+        z <- self.find_node(value)
+        if z = 0 then return false
+
+        y <- z
+        y_orig_color <- y.color
+        x <- 0
+        x_parent <- 0
+
+        if z.left = 0 then
+            x <- z.right
+            x_parent <- z.parent
+            self.transplant(z, z.right)
+        else if z.right = 0 then
+            x <- z.left
+            x_parent <- z.parent
+            self.transplant(z, z.left)
+        else
+            y <- self.minimum_node(z.right)
+            y_orig_color <- y.color
+            x <- y.right
+            if y.parent = z then
+                x_parent <- y
+            else
+                x_parent <- y.parent
+                self.transplant(y, y.right)
+                y.right <- z.right
+                y.right.parent <- y
+            self.transplant(z, y)
+            y.left <- z.left
+            y.left.parent <- y
+            y.color <- z.color
+
+        self.node_count <- self.node_count - 1
+        if self.root = 0 or self.node_count = 0 then
+            self.root <- 0
+            self.root_exists <- false
+            self.node_count <- 0
+            return true
+
+        if y_orig_color = "black" then
+            self.fix_delete(x, x_parent)
+        if self.root != 0 then
+            self.root.color <- "black"
+        return true
+
     Algorithm contains(value):
         current <- self.root
         while current != 0 do
@@ -443,6 +788,106 @@ Struct BTree:
         parent.children.insert(index + 1, sibling)
         parent.keys.insert(index, median)
         return none
+
+    Algorithm get_predecessor(node, idx):
+        cur <- node.children[idx]
+        while cur.leaf = false do
+            cur <- cur.children[cur.children.size()]
+        return cur.keys[cur.keys.size()]
+
+    Algorithm get_successor(node, idx):
+        cur <- node.children[idx + 1]
+        while cur.leaf = false do
+            cur <- cur.children[1]
+        return cur.keys[1]
+
+    Algorithm borrow_from_prev(node, idx):
+        child <- node.children[idx]
+        sibling <- node.children[idx - 1]
+        child.keys.insert(1, node.keys[idx - 1])
+        if child.leaf = false then
+            child.children.insert(1, sibling.children.pop())
+        node.keys[idx - 1] <- sibling.keys.pop()
+        return none
+
+    Algorithm borrow_from_next(node, idx):
+        child <- node.children[idx]
+        sibling <- node.children[idx + 1]
+        child.keys.push(node.keys[idx])
+        if child.leaf = false then
+            child.children.push(sibling.children.remove(1))
+        node.keys[idx] <- sibling.keys.remove(1)
+        return none
+
+    Algorithm merge_children(node, idx):
+        child <- node.children[idx]
+        sibling <- node.children[idx + 1]
+        child.keys.push(node.keys[idx])
+        for k <- 1 to sibling.keys.size() do
+            child.keys.push(sibling.keys[k])
+        if child.leaf = false then
+            for k <- 1 to sibling.children.size() do
+                child.children.push(sibling.children[k])
+        node.keys.remove(idx)
+        node.children.remove(idx + 1)
+        return none
+
+    Algorithm fill_child(node, idx):
+        if idx > 1 and node.children[idx - 1].keys.size() >= self.order then
+            self.borrow_from_prev(node, idx)
+        else if idx <= node.keys.size() and node.children[idx + 1].keys.size() >= self.order then
+            self.borrow_from_next(node, idx)
+        else
+            if idx <= node.keys.size() then
+                self.merge_children(node, idx)
+            else
+                self.merge_children(node, idx - 1)
+        return none
+
+    Algorithm remove_from_node(node, value):
+        idx <- 1
+        while idx <= node.keys.size() and node.keys[idx] < value do
+            idx <- idx + 1
+
+        if idx <= node.keys.size() and node.keys[idx] = value then
+            if node.leaf then
+                node.keys.remove(idx)
+            else
+                if node.children[idx].keys.size() >= self.order then
+                    pred <- self.get_predecessor(node, idx)
+                    node.keys[idx] <- pred
+                    self.remove_from_node(node.children[idx], pred)
+                else if node.children[idx + 1].keys.size() >= self.order then
+                    succ <- self.get_successor(node, idx)
+                    node.keys[idx] <- succ
+                    self.remove_from_node(node.children[idx + 1], succ)
+                else
+                    self.merge_children(node, idx)
+                    self.remove_from_node(node.children[idx], value)
+            return none
+
+        if node.leaf then return none
+        is_last <- idx > node.keys.size()
+        if node.children[idx].keys.size() < self.order then
+            self.fill_child(node, idx)
+        if is_last and idx > node.keys.size() + 1 then
+            self.remove_from_node(node.children[idx - 1], value)
+        else
+            self.remove_from_node(node.children[idx], value)
+        return none
+
+    Algorithm remove(value):
+        if self.root_exists = false then return false
+        if self.contains(value) = false then return false
+        self.remove_from_node(self.root, value)
+        self.node_count <- self.node_count - 1
+        if self.root.keys.size() = 0 then
+            if self.root.leaf then
+                self.root <- 0
+                self.root_exists <- false
+            else
+                self.root <- self.root.children[1]
+        return true
 
     Algorithm min():
         if self.root_exists = false then return none

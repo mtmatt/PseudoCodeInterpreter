@@ -40,6 +40,9 @@ run_tests
 .vscode
 .vscode/*
 .clangd
+editors/vscode/node_modules/
+editors/vscode/out/
+editors/vscode/*.vsix
 
 # Build directory
 build/
@@ -50,6 +53,7 @@ editors/zed/grammars/
 editors/zed/grammars/*
 !editors/zed/grammars/pseudocode
 editors/zed/target/
+editors/zed/tree-sitter-pseudocode/
 
 # Coverage files
 *.gcov
